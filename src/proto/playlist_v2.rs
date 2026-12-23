@@ -464,8 +464,8 @@ impl Session {
     }
 }
 
-/// Reads the revision from either form of Dealer root-list notification.
 impl crate::dealer::Message {
+    /// Reads the revision from either form of Dealer root-list notification.
     pub fn rootlist_revision(self, username: &str) -> Option<Bytes> {
         let notice = RootlistModificationInfo::decode(self.into_protobuf()?).ok()?;
         let revision = if notice.revision_or_uri.starts_with(b"spotify:") {
@@ -477,9 +477,7 @@ impl crate::dealer::Message {
         } else {
             notice.revision_or_uri
         };
-        (!revision.is_empty())
-            .then_some(revision)
-            .filter(|revision| !revision.is_empty())
+        (!revision.is_empty()).then_some(revision)
     }
 }
 
