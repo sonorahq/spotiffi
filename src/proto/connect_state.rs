@@ -886,3 +886,47 @@ impl TransferState {
         Ok(Self::decode(Bytes::from(STANDARD.decode(data)?))?)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLAYED: &str = "spotify:track:000000000000000000000a";
+    const REQUESTED: &str = "spotify:track:000000000000000000000b";
+
+    #[test]
+    fn a_relinked_track_keeps_the_id_it_was_asked_for_by() {
+        for (uri, requested, expected) in [
+            (PLAYED, REQUESTED, Some("000000000000000000000b")),
+            (
+                PLAYED,
+                "spotify:track:broken",
+                Some("000000000000000000000a"),
+            ),
+            (PLAYED, "", Some("000000000000000000000a")),
+            ("spotify:episode:000000000000000000000a", REQUESTED, None),
+        ] {
+            let track = ProvidedTrack {
+                uri: uri.into(),
+                metadata: HashMap::from([("requested_uri".into(), requested.into())]),
+                ..Default::default()
+            };
+            assert_eq!(track.track_id(), expected, "{uri} for {requested:?}");
+        }
+    }
+
+    #[test]
+    fn a_context_row_without_a_uri_is_named_by_its_gid() {
+        let expected = crate::id::base62(&[0xfb; 16]);
+        for gid in [
+            "+/v7+/v7+/v7+/v7+/v7+w==",
+            "+/v7+/v7+/v7+/v7+/v7+w",
+            "-_v7-_v7-_v7-_v7-_v7-w",
+        ] {
+            let track: ContextTrack = serde_json::from_value(json!({ "gid": gid })).unwrap();
+            let id = track.track_id().map(crate::id::CatalogueId::into_owned);
+            assert_eq!(id, expected, "{gid}");
+        }
+        assert!(serde_json::from_value::<ContextTrack>(json!({ "gid": "!" })).is_err());
+    }
+}

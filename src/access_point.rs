@@ -663,3 +663,150 @@ fn platform() -> Platform {
         _ => Platform::LinuxX86,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    const TRACK: [u8; 16] = [1; 16];
+    const FILE: [u8; 20] = [2; 20];
+
+    fn codec(tx: u8, rx: u8) -> Codec {
+        Codec {
+            tx: Shannon::new(&[tx; 32]),
+            rx: Shannon::new(&[rx; 32]),
+            sent: 0,
+            received: 0,
+            body: None,
+        }
+    }
+
+    /// Connects a served access point to the socket of a fake Spotify.
+    async fn connected() -> Result<(AccessPoint, Socket)> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let client = TcpStream::connect(listener.local_addr()?).await?;
+        let (server, _) = listener.accept().await?;
+        let (requests, read) = mpsc::channel(32);
+        let (state, account) = watch::channel(None);
+        let socket = Framed::new(client, codec(1, 2));
+        let task = tokio::spawn(async move {
+            let _ = serve(socket, read, state).await;
+        });
+        let point = AccessPoint(Arc::new(Inner {
+            requests,
+            account,
+            task,
+        }));
+        Ok((point, Framed::new(server, codec(2, 1))))
+    }
+
+    /// Reads one key request, checks what it asks for and returns its sequence number.
+    async fn requested(spotify: &mut Socket) -> Result<Vec<u8>> {
+        let (command, body) = spotify.next().await.context("no key request")??;
+        assert_eq!(command, REQUEST_KEY);
+        assert_eq!(body[..20], FILE);
+        assert_eq!(body[20..36], TRACK);
+        Ok(body[36..40].to_vec())
+    }
+
+    fn problem(result: Result<[u8; 16]>) -> Option<AudioKeyError> {
+        result.unwrap_err().downcast_ref().copied()
+    }
+
+    #[test]
+    fn packets_survive_any_split_and_reject_tampering() {
+        let (mut sender, mut receiver) = (codec(1, 2), codec(2, 1));
+        let mut wire = BytesMut::new();
+        sender.encode((PONG, vec![0; 4]), &mut wire).unwrap();
+        sender.encode((LOGIN, Vec::new()), &mut wire).unwrap();
+        let mut input = BytesMut::new();
+        let mut packets = Vec::new();
+        for byte in wire {
+            input.put_u8(byte);
+            packets.extend(receiver.decode(&mut input).unwrap());
+        }
+        assert_eq!(
+            packets,
+            [(PONG, Bytes::from_static(&[0; 4])), (LOGIN, Bytes::new())]
+        );
+
+        let mut tampered = BytesMut::new();
+        sender.encode((KEY, vec![7; 20]), &mut tampered).unwrap();
+        tampered[HEADER_LEN] ^= 1;
+        assert!(receiver.decode(&mut tampered).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_key_answers_its_own_request_and_is_asked_for_once() -> Result<()> {
+        let (point, mut spotify) = connected().await?;
+        let (key, served) = tokio::join!(point.audio_key(TRACK, FILE), async {
+            let sequence = requested(&mut spotify).await?;
+            let stale = [&[0xff; 4][..], &[9; 16]].concat();
+            spotify.send((KEY, stale)).await?;
+            spotify
+                .send((KEY, [&sequence[..], &[3; 16]].concat()))
+                .await?;
+            Ok::<_, anyhow::Error>(())
+        });
+        served?;
+        assert_eq!(key?, [3; 16]);
+        // the fake Spotify stays silent, so only the cache can answer
+        let again = timeout(Duration::from_secs(5), point.audio_key(TRACK, FILE)).await??;
+        assert_eq!(again, [3; 16]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refused_keys_tell_a_denial_from_throttling() -> Result<()> {
+        let (point, mut spotify) = connected().await?;
+        for (code, expected) in [(1, AudioKeyError::Denied), (2, AudioKeyError::Throttled)] {
+            let (key, served) = tokio::join!(point.audio_key(TRACK, FILE), async {
+                let sequence = requested(&mut spotify).await?;
+                spotify
+                    .send((KEY_FAILED, [&sequence[..], &[0, code]].concat()))
+                    .await?;
+                Ok::<_, anyhow::Error>(())
+            });
+            served?;
+            assert_eq!(problem(key), Some(expected));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_account_that_turns_free_gets_no_more_keys() -> Result<()> {
+        let (point, mut spotify) = connected().await?;
+        let product = b"<products><product><type>free</type></product></products>";
+        spotify.send((PRODUCT, product.to_vec())).await?;
+        let mut account = point.0.account.clone();
+        timeout(
+            Duration::from_secs(5),
+            account.wait_for(|premium| *premium == Some(false)),
+        )
+        .await??;
+        assert_eq!(
+            problem(point.audio_key(TRACK, FILE).await),
+            Some(AudioKeyError::Premium)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_free_products_are_refused_keys() {
+        let packet = |kind: &str| {
+            format!("\n<products><type>x</type><product><type>{kind}</type></product></products>\0")
+        };
+        for (kind, expected) in [
+            ("free", Some(false)),
+            ("open", Some(false)),
+            ("premium", Some(true)),
+            ("a plan nobody has heard of", Some(true)),
+            (" ", None),
+        ] {
+            assert_eq!(product(packet(kind).as_bytes()), expected, "{kind:?}");
+        }
+        assert_eq!(product(b"<products>"), None);
+    }
+}

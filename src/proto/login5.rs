@@ -241,3 +241,50 @@ fn tail(hash: &[u8]) -> i64 {
         .and_then(|bytes| <[u8; 8]>::try_from(bytes).ok())
         .map_or(0, i64::from_be_bytes)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn challenge(length: i32) -> Challenge {
+        Challenge {
+            hashcash: Some(HashcashChallenge {
+                prefix: b"prefix".to_vec(),
+                length,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_solved_challenge_ends_in_the_zero_bits_it_asked_for() {
+        let challenges = Challenges {
+            challenges: vec![challenge(10)],
+        };
+        let mut solved = solve(b"context", &challenges).unwrap().solutions;
+        let suffix = solved.pop().unwrap().hashcash.unwrap().suffix;
+        let hash = digest(
+            &SHA1_FOR_LEGACY_USE_ONLY,
+            &[&b"prefix"[..], &suffix].concat(),
+        );
+        assert_eq!(suffix.len(), 16);
+        assert!(tail(hash.as_ref()).trailing_zeros() >= 10);
+
+        let start = tail(digest(&SHA1_FOR_LEGACY_USE_ONLY, b"context").as_ref());
+        let [first, counter] =
+            [&suffix[..8], &suffix[8..]].map(|half| i64::from_be_bytes(half.try_into().unwrap()));
+        assert_eq!(first, start.wrapping_add(counter));
+    }
+
+    #[test]
+    fn challenges_that_ask_for_too_much_work_are_refused() {
+        for challenges in [
+            vec![challenge(HARDEST as i32 + 1)],
+            vec![challenge(-1)],
+            std::iter::repeat_with(|| challenge(1))
+                .take(MOST_CHALLENGES + 1)
+                .collect(),
+        ] {
+            assert!(solve(b"context", &Challenges { challenges }).is_err());
+        }
+    }
+}
