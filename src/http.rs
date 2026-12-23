@@ -247,6 +247,16 @@ fn unauthorized(error: &anyhow::Error) -> bool {
     status(error) == Some(StatusCode::UNAUTHORIZED)
 }
 
+/// Whether an answer means the service cannot take requests right now, which says nothing about
+/// the account that asked.
+pub(crate) fn unavailable(status: StatusCode) -> bool {
+    status.is_server_error()
+        || matches!(
+            status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+        )
+}
+
 /// Whether an HTTP failure is likely to clear on retry. Callers handle throttling separately.
 pub fn transient(error: &anyhow::Error) -> bool {
     error

@@ -209,6 +209,7 @@ async fn connect(session: &Session) -> Result<Socket> {
     let urls = &session.dealer_urls().await?;
     session
         .authorized(refused, |token| async move {
+            let mut last = None;
             for mut url in urls.iter().cloned() {
                 url.query_pairs_mut().append_pair("access_token", &token);
                 match timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
@@ -218,11 +219,13 @@ async fn connect(session: &Session) -> Result<Socket> {
                         if refused(&error) {
                             return Err(error);
                         }
+                        last = Some(error);
                     }
-                    Err(_) => {}
+                    Err(elapsed) => last = Some(elapsed.into()),
                 }
             }
-            anyhow::bail!("cannot open Spotify Dealer WebSocket")
+            Err(last.unwrap_or_else(|| anyhow::anyhow!("Spotify returned no Dealer host")))
+                .context("cannot open Spotify Dealer WebSocket")
         })
         .await
 }
