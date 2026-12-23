@@ -16,7 +16,7 @@ use crate::http;
 use crate::proto::login5;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::TcpListener;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard};
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 const EXPIRY_MARGIN: Duration = Duration::from_secs(10);
@@ -199,10 +199,28 @@ fn random_secret() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// Serializes renewals across the provider and the independent lyrics connection.
-static REFRESH: Mutex<()> = Mutex::const_new(());
+/// Serializes renewals across the provider and the independent lyrics connection. It holds whether
+/// the app is closing, which ends renewals for good.
+static REFRESH: Mutex<bool> = Mutex::const_new(false);
 /// Orders credential replacement against sign-out.
 static FILE: SyncMutex<Vec<Weak<PathBuf>>> = SyncMutex::new(Vec::new());
+
+/// Waits for a renewal under way to save its grant and refuses every later one. An app calls this
+/// before it exits, since Spotify revokes the old refresh token as soon as it sends a new one and
+/// an unsaved one signs the account out.
+pub async fn finish_renewals() {
+    *REFRESH.lock().await = true;
+}
+
+/// Takes the turn to renew a grant, which lasts until the guard is dropped.
+async fn begin_renewal() -> Result<MutexGuard<'static, bool>> {
+    let closing = REFRESH.lock().await;
+    anyhow::ensure!(
+        !*closing,
+        "the app is closing, so the Spotify sign-in is not renewed"
+    );
+    Ok(closing)
+}
 
 fn lock_file() -> Result<std::sync::MutexGuard<'static, Vec<Weak<PathBuf>>>> {
     FILE.lock()
@@ -563,7 +581,7 @@ impl OAuth {
     }
 
     async fn refresh(&self) -> Result<Token> {
-        let _refresh = REFRESH.lock().await;
+        let _refresh = begin_renewal().await?;
         let refresh_token = self.with_grant(|grant| {
             Ok(grant
                 .pending
@@ -827,6 +845,21 @@ mod tests {
                 .await?,
             "renewed"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn closing_waits_for_the_renewal_under_way_and_allows_no_other() -> Result<()> {
+        let renewal = begin_renewal().await?;
+        let mut closing = tokio::spawn(finish_renewals());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut closing)
+                .await
+                .is_err()
+        );
+        drop(renewal);
+        closing.await?;
+        assert!(begin_renewal().await.is_err());
         Ok(())
     }
 }
