@@ -7,7 +7,9 @@ use anyhow::{Context as _, Result, anyhow};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use reqwest::{StatusCode, Url};
+use futures::StreamExt as _;
+use futures::stream::FuturesUnordered;
+use reqwest::{Response, StatusCode, Url};
 use ring::digest::{SHA256, digest};
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::http;
 use crate::proto::login5;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, MutexGuard};
 
 const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
@@ -91,7 +93,7 @@ async fn authorize(
     client_id: &str,
     redirect_uri: &str,
     show_url: impl FnOnce(&str),
-) -> Result<(Result<TokenResponse>, tokio::net::TcpStream)> {
+) -> Result<(Result<TokenResponse>, TcpStream)> {
     let redirect = Url::parse(redirect_uri)?;
     let mut url = Url::parse("https://accounts.spotify.com/authorize")?;
     let state = random_secret()?;
@@ -114,48 +116,70 @@ async fn authorize(
         .with_context(|| format!("cannot listen for Spotify login at {address}"))?;
     show_url(url.as_str());
 
-    loop {
-        let (socket, _) = listener.accept().await?;
-        let mut stream = BufReader::new(socket);
-        let mut request = String::new();
-        if !matches!(
-            tokio::time::timeout(
-                REQUEST_TIMEOUT,
-                (&mut stream).take(CALLBACK_LIMIT).read_line(&mut request),
-            )
-            .await,
-            Ok(Ok(_))
-        ) {
-            continue;
+    let (callback, browser) = await_callback(&listener, &redirect, &state).await?;
+    let token = match callback {
+        Ok(code) => {
+            exchange([
+                ("grant_type", "authorization_code"),
+                ("client_id", client_id),
+                ("redirect_uri", redirect_uri),
+                ("code", &code),
+                ("code_verifier", &verifier),
+            ])
+            .await
         }
+        Err(problem) => Err(problem.into()),
+    };
+    Ok((token, browser))
+}
+
+/// Waits for the browser to come back with the outcome of the sign-in, and returns the
+/// connection it did so on. Browsers open spare connections they send nothing on, so every
+/// connection is read at once and a silent one holds up nobody.
+async fn await_callback(
+    listener: &TcpListener,
+    redirect: &Url,
+    state: &str,
+) -> Result<(Result<String, AuthError>, TcpStream)> {
+    let mut requests = FuturesUnordered::new();
+    loop {
+        let request = tokio::select! {
+            connection = listener.accept() => {
+                requests.push(read_request(connection?.0));
+                continue;
+            }
+            Some(request) = requests.next() => request,
+        };
+        let Some((request, mut stream)) = request else {
+            continue;
+        };
         // release() wakes an abandoned listener with this request.
         if request == "GET / HTTP/1.1\r\n" {
             return Err(AuthError::Cancelled.into());
         }
-        let Some(callback) = callback_code(&request, &redirect, &state) else {
-            let _ = stream
-                .get_mut()
-                .write_all(
-                    b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
-                )
-                .await;
-            continue;
-        };
-        let token = match callback {
-            Ok(code) => {
-                exchange([
-                    ("grant_type", "authorization_code"),
-                    ("client_id", client_id),
-                    ("redirect_uri", redirect_uri),
-                    ("code", &code),
-                    ("code_verifier", &verifier),
-                ])
-                .await
-            }
-            Err(problem) => Err(problem.into()),
-        };
-        return Ok((token, stream.into_inner()));
+        if let Some(callback) = callback_code(&request, redirect, state) {
+            return Ok((callback, stream));
+        }
+        let _ = stream
+            .write_all(
+                b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+            )
+            .await;
     }
+}
+
+/// Reads the request line of one connection, or nothing when it fails or takes too long.
+async fn read_request(socket: TcpStream) -> Option<(String, TcpStream)> {
+    let mut stream = BufReader::new(socket);
+    let mut request = String::new();
+    tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        (&mut stream).take(CALLBACK_LIMIT).read_line(&mut request),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    Some((request, stream.into_inner()))
 }
 
 /// Accepts only GET requests to the configured path with the outstanding OAuth state.
@@ -690,6 +714,12 @@ async fn exchange<const N: usize>(form: [(&str, &str); N]) -> Result<TokenRespon
     .await
     .map_err(|error| error.without_url())
     .context(AuthError::Network)?;
+    granted(response).await
+}
+
+/// Reads the token out of an answer from Spotify Accounts. Only `invalid_grant` says the saved
+/// sign-in is no longer good, and an outage reads as [`AuthError::Network`].
+async fn granted(response: Response) -> Result<TokenResponse> {
     if response.status() == StatusCode::BAD_REQUEST {
         #[derive(Deserialize)]
         struct Rejection {
@@ -705,11 +735,14 @@ async fn exchange<const N: usize>(form: [(&str, &str); N]) -> Result<TokenRespon
         }
         return Err(AuthError::Refused.into());
     }
-    anyhow::ensure!(
-        response.status().is_success(),
-        "Spotify token exchange returned {}",
-        response.status()
-    );
+    let status = response.status();
+    if !status.is_success() {
+        let error = anyhow!("Spotify token exchange returned {status}");
+        return Err(match http::unavailable(status) {
+            true => error.context(AuthError::Network),
+            false => error,
+        });
+    }
     let token = response.json::<TokenResponse>().await?;
     anyhow::ensure!(
         !token.access_token.is_empty(),
@@ -798,6 +831,68 @@ mod tests {
             "GET /login",
         ] {
             assert!(read(target).is_none(), "{target}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silent_connection_does_not_hold_up_the_callback() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = listener.local_addr()?;
+        let redirect = Url::parse(&format!("http://{address}/login"))?;
+        let _silent = TcpStream::connect(address).await?;
+        let mut stray = TcpStream::connect(address).await?;
+        stray.write_all(b"GET /favicon.ico HTTP/1.1\r\n").await?;
+        let mut browser = TcpStream::connect(address).await?;
+        browser
+            .write_all(b"GET /login?code=granted&state=secret HTTP/1.1\r\n")
+            .await?;
+
+        let (callback, mut answer) = tokio::time::timeout(
+            Duration::from_secs(5),
+            await_callback(&listener, &redirect, "secret"),
+        )
+        .await??;
+        assert_eq!(callback?, "granted");
+        answer.write_all(b"done").await?;
+        drop(answer);
+        let mut page = String::new();
+        browser.read_to_string(&mut page).await?;
+        assert_eq!(page, "done");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn releasing_the_redirect_cancels_the_sign_in() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let redirect = format!("http://{}/login", listener.local_addr()?);
+        let _silent = TcpStream::connect(listener.local_addr()?).await?;
+        release(&redirect);
+        let redirect = Url::parse(&redirect)?;
+        let waiting = await_callback(&listener, &redirect, "secret");
+        let error = tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await?
+            .unwrap_err();
+        assert!(matches!(error.downcast_ref(), Some(AuthError::Cancelled)));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn an_outage_never_reads_as_a_rejected_sign_in() {
+        for (status, body, expected) in [
+            (400, r#"{"error":"invalid_grant"}"#, "Some(Credentials)"),
+            (400, r#"{"error":"invalid_client"}"#, "Some(Refused)"),
+            (400, "not json", "Some(Refused)"),
+            (429, "", "Some(Network)"),
+            (503, "", "Some(Network)"),
+            (403, "", "None"),
+        ] {
+            let answer = tokio_tungstenite::tungstenite::http::Response::builder()
+                .status(status)
+                .body(body)
+                .unwrap();
+            let error = granted(answer.into()).await.err().unwrap();
+            let problem = format!("{:?}", error.downcast_ref::<AuthError>());
+            assert_eq!(problem, expected, "{status} {body}");
         }
     }
 

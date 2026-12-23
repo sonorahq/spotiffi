@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use prost::Message as _;
+use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use ring::digest::{SHA1_FOR_LEGACY_USE_ONLY, digest};
 
@@ -23,6 +24,10 @@ const MOST_CHALLENGES: usize = 4;
 /// `LoginError` values that mean the credential itself is no longer accepted.
 const INVALID_CREDENTIALS: i32 = 1;
 const UNKNOWN_IDENTIFIER: i32 = 5;
+/// `LoginError` values that ask to try the same login again later.
+const TIMEOUT_ERROR: i32 = 4;
+const TOO_MANY_ATTEMPTS: i32 = 6;
+const TRY_AGAIN_LATER: i32 = 8;
 
 #[derive(prost::Message)]
 struct LoginRequest {
@@ -156,7 +161,12 @@ pub(crate) async fn login(
         .await
         .map_err(|error| error.without_url())
         .context(AuthError::Network)?;
-        anyhow::ensure!(response.status().is_success(), AuthError::Refused);
+        let status = response.status();
+        if !status.is_success() {
+            return Err(
+                anyhow::anyhow!("Spotify's login answered {status}").context(rejected(status))
+            );
+        }
         let bytes = response.bytes().await.context(AuthError::Network)?;
         let reply = LoginResponse::decode(bytes).context("cannot read Spotify's login answer")?;
         if let Some(ok) = reply.ok {
@@ -181,13 +191,29 @@ pub(crate) async fn login(
             request.challenge_solutions = Some(solutions);
             continue;
         }
-        return Err(match reply.error {
-            INVALID_CREDENTIALS | UNKNOWN_IDENTIFIER => AuthError::Credentials,
-            _ => AuthError::Refused,
-        }
-        .into());
+        return Err(
+            anyhow::anyhow!("Spotify's login failed with code {}", reply.error)
+                .context(failure(reply.error)),
+        );
     }
     Err(AuthError::Refused.into())
+}
+
+/// What an answer without a login in it means for the saved credential.
+fn rejected(status: StatusCode) -> AuthError {
+    match http::unavailable(status) {
+        true => AuthError::Network,
+        false => AuthError::Refused,
+    }
+}
+
+/// What a `LoginError` means for the saved credential.
+fn failure(code: i32) -> AuthError {
+    match code {
+        INVALID_CREDENTIALS | UNKNOWN_IDENTIFIER => AuthError::Credentials,
+        TIMEOUT_ERROR | TOO_MANY_ATTEMPTS | TRY_AGAIN_LATER => AuthError::Network,
+        _ => AuthError::Refused,
+    }
 }
 
 /// Answers every proof-of-work challenge of a login, refusing one that asks for more work than
@@ -273,6 +299,26 @@ mod tests {
         let [first, counter] =
             [&suffix[..8], &suffix[8..]].map(|half| i64::from_be_bytes(half.try_into().unwrap()));
         assert_eq!(first, start.wrapping_add(counter));
+    }
+
+    #[test]
+    fn only_a_rejected_credential_ends_the_saved_sign_in() {
+        for (code, expected) in [
+            (INVALID_CREDENTIALS, "Credentials"),
+            (UNKNOWN_IDENTIFIER, "Credentials"),
+            (TOO_MANY_ATTEMPTS, "Network"),
+            (TRY_AGAIN_LATER, "Network"),
+            (2, "Refused"),
+        ] {
+            assert_eq!(format!("{:?}", failure(code)), expected, "{code}");
+        }
+        for (status, expected) in [
+            (StatusCode::SERVICE_UNAVAILABLE, "Network"),
+            (StatusCode::TOO_MANY_REQUESTS, "Network"),
+            (StatusCode::BAD_REQUEST, "Refused"),
+        ] {
+            assert_eq!(format!("{:?}", rejected(status)), expected, "{status}");
+        }
     }
 
     #[test]
