@@ -1,5 +1,3 @@
-//! Spotify OAuth and refresh grants.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex as SyncMutex, Weak};
@@ -40,7 +38,6 @@ const SCOPES: &[&str] = &[
     "user-top-read",
 ];
 
-/// Why Spotify could not complete OAuth.
 #[derive(Clone, Copy, Debug)]
 pub enum AuthError {
     Cancelled,
@@ -90,7 +87,6 @@ fn socket_address(uri: &Url) -> Option<std::net::SocketAddr> {
         .then_some(std::net::SocketAddr::new(ip, uri.port_or_known_default()?))
 }
 
-/// Exchanges a browser callback with a matching OAuth state for an access token.
 async fn authorize(
     client_id: &str,
     redirect_uri: &str,
@@ -213,7 +209,6 @@ fn lock_file() -> Result<std::sync::MutexGuard<'static, Vec<Weak<PathBuf>>>> {
         .map_err(|_| anyhow!("Spotify credential lock poisoned"))
 }
 
-/// The grant received from Spotify's authorization-code and refresh-token exchanges.
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
@@ -260,7 +255,6 @@ struct Token {
     expires_at: SystemTime,
 }
 
-/// Renews the Spotify account's access token through Spotify Accounts.
 pub struct OAuth {
     path: PathBuf,
     client_id: String,
@@ -668,7 +662,6 @@ impl From<TokenResponse> for Token {
     }
 }
 
-/// Exchanges an authorization code or renews a refresh grant at Spotify Accounts.
 async fn exchange<const N: usize>(form: [(&str, &str); N]) -> Result<TokenResponse> {
     let response = http::request(|client| {
         client

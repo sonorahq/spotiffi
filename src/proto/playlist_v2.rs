@@ -1,5 +1,3 @@
-//! Playlist v2 mutations, cover registration, and Dealer notifications.
-
 use anyhow::Result;
 use bytes::Bytes;
 use prost::Message as _;
@@ -14,14 +12,12 @@ const USER_ENDPOINT: &str = "/playlist/v2/user";
 const SOURCE_CLIENT: i32 = 2;
 const PICTURE_ATTRIBUTE: i32 = 3;
 
-/// Identifies the JPEG staged by Spotify's image upload service.
 #[derive(prost::Message)]
 pub struct RegisterPlaylistImageRequest {
     #[prost(string, tag = "1")]
     pub upload_token: String,
 }
 
-/// The picture ID to attach in a playlist attribute update.
 #[derive(prost::Message)]
 pub struct RegisterPlaylistImageResponse {
     #[prost(bytes = "bytes", tag = "1")]
@@ -406,7 +402,6 @@ pub struct Capabilities {
 }
 
 impl Session {
-    /// Creates a playlist from the supplied changes.
     pub async fn create_playlist(
         &self,
         changes: &ListChanges,
@@ -418,7 +413,6 @@ impl Session {
         Ok(CreateListReply::decode(bytes)?)
     }
 
-    /// Applies changes to an existing playlist.
     pub async fn edit_playlist(
         &self,
         id: &str,
@@ -431,7 +425,6 @@ impl Session {
             .map(drop)
     }
 
-    /// Applies changes to the signed-in account's playlist library.
     pub async fn edit_rootlist(&self, changes: &ListChanges, connection_id: &str) -> Result<()> {
         let path = format!(
             "{}/{}/rootlist/changes",
@@ -443,7 +436,6 @@ impl Session {
             .map(drop)
     }
 
-    /// Registers a cover already uploaded to Spotify.
     pub async fn register_playlist_image(
         &self,
         id: &str,
@@ -517,7 +509,6 @@ fn item(uri: impl Into<String>) -> Item {
     }
 }
 
-/// Appends the supplied URIs to the end of the list.
 pub fn append(uris: impl IntoIterator<Item = impl Into<String>>) -> Op {
     Op {
         kind: Kind::Add as i32,
@@ -544,7 +535,6 @@ pub fn remove(uri: &str, index: i32) -> Op {
     }
 }
 
-/// Updates the playlist name.
 pub fn rename(name: &str) -> Op {
     list_attributes_op(
         ListAttributes {
@@ -565,7 +555,6 @@ fn list_attributes_op(values: ListAttributes, no_value: Vec<i32>) -> Op {
     }
 }
 
-/// Sets the visibility of a rootlist item at the supplied index.
 pub fn visibility(index: i32, public: bool) -> Op {
     Op {
         kind: Kind::UpdateItemAttributes as i32,

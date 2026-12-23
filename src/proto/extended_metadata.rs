@@ -1,5 +1,3 @@
-//! Extended metadata requests, responses, and catalogue payloads.
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -55,7 +53,6 @@ pub struct Artist {
     // pub index_version: Option<i64>,
 }
 
-/// Artist tracks in Spotify's ranking order for a market.
 #[derive(prost::Message)]
 pub struct TopTracks {
     #[prost(string, optional, tag = "1")]
@@ -234,7 +231,6 @@ pub struct TrackReference {
     pub gid: Option<Bytes>,
 }
 
-/// An identifier assigned by a catalogue outside Spotify.
 #[derive(prost::Message)]
 pub struct ExternalId {
     #[prost(string, optional, tag = "1")]
@@ -343,7 +339,6 @@ pub struct AudioFile {
     pub format: Option<i32>,
 }
 
-/// Display fields from Spotify's compact identity profile.
 #[derive(prost::Message)]
 pub struct IdentityProfile {
     #[prost(message, optional, tag = "2")]
@@ -352,14 +347,12 @@ pub struct IdentityProfile {
     pub images: Vec<IdentityImage>,
 }
 
-/// A wrapped display name.
 #[derive(prost::Message)]
 pub struct IdentityName {
     #[prost(string, tag = "1")]
     pub value: String,
 }
 
-/// One size of a profile image.
 #[derive(prost::Message)]
 pub struct IdentityImage {
     #[prost(int32, tag = "1")]
@@ -368,7 +361,6 @@ pub struct IdentityImage {
     pub url: String,
 }
 
-/// Counts reported for tracks and artists by the platform reputation extension.
 #[derive(prost::Message)]
 pub struct Reputation {
     #[prost(int64, optional, tag = "1")]
@@ -387,7 +379,6 @@ pub struct Reputation {
     pub verification: Option<Verification>,
 }
 
-/// What Spotify says it verified about an artist.
 #[derive(prost::Message)]
 pub struct Verification {
     /// Present when Spotify believes the artist's identity is made by AI, the badge its apps
@@ -397,11 +388,10 @@ pub struct Verification {
 }
 
 /// Spotify's judgement that an artist is an AI persona. It says whether it confirmed that or
-/// only finds it likely, and Sonora treats both alike, so the message reads as present or not.
+/// only finds it likely, which is left out here, so the message reads as present or not.
 #[derive(prost::Message)]
 pub struct AiPersona {}
 
-/// Catalogue artwork in the aspect ratios supplied by the visual identity extension.
 #[derive(prost::Message)]
 pub struct VisualIdentity {
     // #[prost(message, optional, tag = "1")]
@@ -420,7 +410,6 @@ pub struct VisualIdentity {
     // pub curated_color: Option<CuratedColor>,
 }
 
-/// Available sizes and extracted colours for one image.
 #[derive(prost::Message)]
 pub struct VisualImage {
     #[prost(message, repeated, tag = "1")]
@@ -439,14 +428,12 @@ pub struct VisualImageInstance {
     pub size: i32,
 }
 
-/// An asset available as one CDN object.
 #[derive(prost::Message)]
 pub struct FlatFile {
     #[prost(string, tag = "1")]
     pub cdn_url: String,
 }
 
-/// Spotify's catalogue descriptors for a track.
 #[derive(prost::Message)]
 pub struct TrackDescriptors {
     #[prost(message, repeated, tag = "1")]
@@ -468,7 +455,6 @@ pub struct TrackDescriptor {
     pub localized_term: String,
 }
 
-/// Track tempo and musical key from Spotify's audio attributes extension.
 #[derive(prost::Message)]
 pub struct AudioAttributes {
     #[prost(double, tag = "1")]
@@ -477,28 +463,24 @@ pub struct AudioAttributes {
     // pub key: Option<Bytes>,
 }
 
-/// A ranked list of entities returned by the related releases extension.
 #[derive(prost::Message)]
 pub struct RelatedEntities {
     #[prost(message, repeated, tag = "1")]
     pub entities: Vec<RelatedEntity>,
 }
 
-/// A reference to a related catalogue entity.
 #[derive(prost::Message)]
 pub struct RelatedEntity {
     #[prost(string, tag = "1")]
     pub uri: String,
 }
 
-/// Sections of related creators returned for an artist.
 #[derive(prost::Message)]
 pub struct RelatedCreators {
     #[prost(message, repeated, tag = "1")]
     pub sections: Vec<RelatedEntities>,
 }
 
-/// Selects a metadata extension to fetch for an entity.
 #[derive(prost::Message)]
 struct ExtensionQuery {
     #[prost(enumeration = "ExtensionKind", tag = "1")]
@@ -507,7 +489,6 @@ struct ExtensionQuery {
     // pub etag: String,
 }
 
-/// Metadata extensions requested for one Spotify URI.
 #[derive(prost::Message)]
 struct EntityRequest {
     #[prost(string, tag = "1")]
@@ -516,7 +497,6 @@ struct EntityRequest {
     pub query: Vec<ExtensionQuery>,
 }
 
-/// Request for metadata on multiple Spotify entities.
 #[derive(prost::Message)]
 struct BatchedEntityRequest {
     // #[prost(message, optional, tag = "1")]
@@ -525,7 +505,6 @@ struct BatchedEntityRequest {
     pub entity_request: Vec<EntityRequest>,
 }
 
-/// Results grouped by metadata extension kind.
 #[derive(prost::Message)]
 struct EntityExtensionDataArray {
     // #[prost(message, optional, tag = "1")]
@@ -536,7 +515,6 @@ struct EntityExtensionDataArray {
     pub extension_data: Vec<EntityExtensionData>,
 }
 
-/// Response containing the groups returned for an extended metadata request.
 #[derive(prost::Message)]
 struct BatchedExtensionResponse {
     // #[prost(message, optional, tag = "1")]
@@ -545,7 +523,6 @@ struct BatchedExtensionResponse {
     pub extended_metadata: Vec<EntityExtensionDataArray>,
 }
 
-/// One entity's payload for the requested extension.
 #[derive(prost::Message)]
 struct EntityExtensionData {
     // #[prost(message, optional, tag = "1")]
@@ -571,17 +548,14 @@ struct EntityExtensionData {
 //     // pub offline_ttl_in_seconds: i64,
 // }
 
-/// A protobuf message that can be decoded from an extended metadata payload.
 pub trait MetadataMessage: prost::Message + Default {}
 
 impl<T: prost::Message + Default> MetadataMessage for T {}
 
-/// Encoded catalogue metadata that can be decoded on demand.
 #[derive(Clone)]
 pub struct MetadataPayload(Bytes);
 
 impl MetadataPayload {
-    /// Restores the encoded payload from caller-owned storage.
     pub fn from_bytes(bytes: Bytes) -> Self {
         Self(bytes)
     }
@@ -590,13 +564,11 @@ impl MetadataPayload {
         &self.0
     }
 
-    /// Decodes the message that corresponds to the enclosing extension kind.
     pub fn decode<M: MetadataMessage>(&self) -> std::result::Result<M, prost::DecodeError> {
         M::decode(self.0.clone())
     }
 }
 
-/// Catalog bytes held in the value field of a protobuf Any.
 #[derive(prost::Message)]
 struct Payload {
     // #[prost(string, tag = "1")]
@@ -605,7 +577,6 @@ struct Payload {
     value: Bytes,
 }
 
-/// Spotify metadata extension IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, prost::Enumeration)]
 pub enum ExtensionKind {
     Unknown = 0,
@@ -624,14 +595,12 @@ pub enum ExtensionKind {
     SearchGenreMetadata = 280,
 }
 
-/// A promoted release on the artist's page, when Spotify supplies one.
 #[derive(prost::Message)]
 pub struct ArtistHeadline {
     #[prost(message, optional, tag = "1")]
     pub release: Option<HeadlineRelease>,
 }
 
-/// The album reached from the headline.
 #[derive(prost::Message)]
 pub struct HeadlineRelease {
     #[prost(string, tag = "1")]
@@ -736,7 +705,6 @@ pub struct SearchGenreMetadata {
     pub image_url: String,
 }
 
-/// Identifies an extension result by kind and Spotify URI.
 pub type MetadataKey = (ExtensionKind, String);
 
 impl Session {

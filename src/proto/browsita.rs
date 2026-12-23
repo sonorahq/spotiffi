@@ -1,6 +1,3 @@
-//! `/browsita/v1/browse` returns the Browse landing page and directory links.
-//! Category contents are read by [`super::list_read_service`].
-
 use anyhow::Result;
 use reqwest::header::HeaderMap;
 
@@ -95,7 +92,6 @@ pub struct BrowseItem {
 }
 
 impl Session {
-    /// Reads the Browse landing feed.
     pub async fn browse(&self) -> Result<Browse> {
         http::get(self, ENDPOINT, HeaderMap::new()).await
     }

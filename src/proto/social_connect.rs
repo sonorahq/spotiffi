@@ -1,5 +1,3 @@
-//! Social Connect session messages and Dealer updates.
-
 use anyhow::Result;
 use bytes::Bytes;
 use prost::Message as _;
@@ -98,7 +96,6 @@ pub struct SessionMember {
     pub is_current_user: bool,
 }
 
-/// Dealer's JSON notification for a change to a Jam.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct SessionUpdate {
@@ -143,7 +140,6 @@ fn update_reason<'de, D: Deserializer<'de>>(input: D) -> Result<SessionUpdateRea
 }
 
 impl Session {
-    /// Reads the current Jam.
     pub async fn current_jam(&self, connection: &str) -> Result<Option<SocialSession>> {
         self.read_jam(Method::GET, JAM_CURRENT, connection).await
     }
@@ -168,7 +164,6 @@ impl Session {
         self.read_jam(Method::GET, &path, connection).await
     }
 
-    /// Joins the named Jam as a remote participant.
     pub async fn join_jam(
         &self,
         token: &str,
@@ -207,7 +202,6 @@ impl Session {
         Ok(())
     }
 
-    /// Removes a participant from a hosted Jam.
     pub async fn kick_jam_member(
         &self,
         id: &str,

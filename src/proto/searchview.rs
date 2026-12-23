@@ -1,5 +1,3 @@
-//! SearchView v3 catalogue projections.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
@@ -9,7 +7,6 @@ use crate::{Session, http};
 
 const ENDPOINT: &str = "/searchview/v3/search";
 
-/// The catalogue type to request from SearchView.
 #[derive(Clone, Copy)]
 pub enum SearchKind {
     Track,
@@ -18,7 +15,6 @@ pub enum SearchKind {
     Playlist,
 }
 
-/// Ranked hits from a SearchView main-view request.
 #[derive(prost::Message)]
 pub struct MainViewResponse {
     #[prost(message, repeated, tag = "1")]
@@ -37,7 +33,6 @@ pub struct MainViewResponse {
     // pub filter_catalog: Option<FilterCatalog>,
 }
 
-/// A search hit with common fields and catalogue projections.
 #[derive(prost::Message)]
 pub struct Entity {
     #[prost(string, tag = "1")]
@@ -94,7 +89,6 @@ pub struct Entity {
     // pub serp_metadata: String,
 }
 
-/// Recording details SearchView includes with a track hit.
 #[derive(prost::Message)]
 pub struct Track {
     // #[prost(bool, tag = "1")]
@@ -137,7 +131,6 @@ pub struct Track {
     // pub is_chaptered: bool,
 }
 
-/// A release card and its artist credits.
 #[derive(prost::Message)]
 pub struct Album {
     #[prost(string, tag = "1")]
@@ -166,7 +159,6 @@ pub struct Album {
     // pub mogef19: bool,
 }
 
-/// SearchView's release classification.
 #[derive(Debug, prost::Enumeration)]
 pub enum AlbumType {
     Undefined = 0,
@@ -178,7 +170,6 @@ pub enum AlbumType {
     Podcast = 6,
 }
 
-/// A playlist card and its owner label.
 #[derive(prost::Message)]
 pub struct Playlist {
     // #[prost(bool, tag = "1")]
@@ -199,7 +190,6 @@ pub struct Playlist {
     // pub prompted: bool,
 }
 
-/// A named catalogue reference, used for album artists.
 #[derive(prost::Message)]
 pub struct RelatedEntity {
     #[prost(string, tag = "1")]
@@ -209,7 +199,6 @@ pub struct RelatedEntity {
 }
 
 impl Session {
-    /// Searches one catalogue type with its own result limit.
     pub async fn search(
         &self,
         query: &str,

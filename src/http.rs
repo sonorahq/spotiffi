@@ -1,5 +1,3 @@
-//! Shared HTTP clients and protobuf requests.
-
 use std::future::Future;
 use std::io::Read as _;
 use std::time::Duration;
@@ -24,10 +22,8 @@ const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
 /// keeps only the status of the answer, so the pause is fixed rather than what Spotify asked for.
 const THROTTLED_PAUSE: Duration = Duration::from_secs(2);
 
-/// Shares HTTPS connections for Spotify Accounts and the regional API.
 static HTTP: OnceCell<Client> = OnceCell::const_new();
 
-/// Spotify's regional HTTPS and Dealer hosts, ordered by the discovery service.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Endpoints {
@@ -36,7 +32,6 @@ pub(crate) struct Endpoints {
     pub(crate) dealer: Vec<String>,
 }
 
-/// Discovery v2 lists regional and global API hosts separately.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct ApiHosts {
@@ -75,7 +70,6 @@ pub(crate) async fn read_rpc<T: prost::Message + Default>(
     decode(path, body)
 }
 
-/// Reads a protobuf body for callers that need custom decoding.
 pub(crate) async fn read_proto(
     session: &Session,
     path: &str,
@@ -92,7 +86,6 @@ pub(crate) async fn read_proto(
     .await
 }
 
-/// Posts an encoded protobuf message with the route’s media type and extra headers.
 pub(crate) async fn post_proto(
     session: &Session,
     path: &str,
@@ -110,7 +103,6 @@ pub(crate) async fn post_proto(
     .await
 }
 
-/// Reads a protobuf response with any endpoint-specific headers supplied by the caller.
 pub(crate) async fn get<T: prost::Message + Default>(
     session: &Session,
     path: &str,
@@ -120,7 +112,6 @@ pub(crate) async fn get<T: prost::Message + Default>(
     decode(path, body)
 }
 
-/// Reads a JSON response, for the few routes that answer only in JSON.
 pub(crate) async fn get_json<T: serde::de::DeserializeOwned>(
     session: &Session,
     path: &str,
@@ -173,12 +164,10 @@ fn decode<T: prost::Message + Default>(path: &str, body: Bytes) -> Result<T> {
     T::decode(body).with_context(|| format!("cannot decode Spotify response from {path}"))
 }
 
-/// Requests a protobuf response using the route's supported media type.
 pub(crate) fn proto_headers(mime: &'static str) -> header::HeaderMap {
     header::HeaderMap::from_iter([(header::ACCEPT, header::HeaderValue::from_static(mime))])
 }
 
-/// Sends a bearer-authenticated request to the regional Spotify API.
 pub(crate) async fn send(
     session: &Session,
     method: Method,
@@ -379,7 +368,6 @@ fn api_client() -> reqwest::ClientBuilder {
         .timeout(API_TIMEOUT)
 }
 
-/// Builds and sends a request using the shared Spotify client.
 pub(crate) async fn request(
     build: impl FnOnce(&Client) -> RequestBuilder,
 ) -> reqwest::Result<Response> {

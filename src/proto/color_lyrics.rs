@@ -1,5 +1,3 @@
-//! Spotify's color-lyrics v3 protobuf response.
-
 use anyhow::Result;
 use reqwest::{
     StatusCode,
@@ -11,7 +9,6 @@ use crate::{Session, http};
 
 const ENDPOINT: &str = "/color-lyrics/v3/track";
 
-/// The optional lyric sheet returned for a track.
 #[derive(prost::Message)]
 pub struct Answer {
     #[prost(message, optional, tag = "1")]
@@ -20,7 +17,6 @@ pub struct Answer {
     // pub has_vocal_removal: bool,
 }
 
-/// A lyric sheet in recording order.
 #[derive(prost::Message)]
 pub struct Sheet {
     #[prost(enumeration = "SyncType", tag = "1")]
@@ -65,7 +61,6 @@ pub struct Sheet {
 //     pub lines: Vec<Line>,
 // }
 
-/// The timing precision of the lyric sheet.
 #[derive(Debug, PartialEq, prost::Enumeration)]
 pub enum SyncType {
     Unsynced = 0,
@@ -73,7 +68,6 @@ pub enum SyncType {
     SyllableSynced = 2,
 }
 
-/// A line and any timed segments of its text.
 #[derive(prost::Message)]
 pub struct Line {
     #[prost(int64, tag = "1")]
@@ -86,7 +80,6 @@ pub struct Line {
     pub sync_data: Vec<SyncData>,
 }
 
-/// Timing and length of the next segment in the line's text.
 #[derive(prost::Message)]
 pub struct SyncData {
     #[prost(int64, tag = "1")]
@@ -104,7 +97,7 @@ impl Session {
         let mut headers = linux_headers();
         headers.insert(
             header::USER_AGENT,
-            HeaderValue::try_from(format!("spotifyapis/{}", agent::version()))?,
+            HeaderValue::from_static(crate::IDENTITY),
         );
         match http::get(self, &path, headers).await {
             Ok(answer) => Ok(Some(answer)),

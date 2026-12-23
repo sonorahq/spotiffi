@@ -1,5 +1,5 @@
-//! Login5, which trades a reusable credential for an access token. Sonora's librespot builds
-//! saved that kind of credential, so a sign-in they left keeps working without the browser.
+//! Login5, which trades a reusable credential for an access token. Old librespot sign-ins
+//! saved that kind of credential, so an app that moves off librespot keeps them signed in.
 
 use std::time::Duration;
 

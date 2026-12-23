@@ -1,5 +1,3 @@
-//! Collection v2 paging and mutation messages.
-
 use super::dealer_headers;
 use crate::{Session, http};
 use anyhow::Result;
@@ -82,14 +80,12 @@ pub struct WriteRequest {
     pub update_id: String,
 }
 
-/// Saved collection changes pushed by Dealer.
 #[derive(prost::Message)]
 pub struct CollectionUpdate {
     #[prost(message, repeated, tag = "1")]
     pub items: Vec<ChangedItem>,
 }
 
-/// One added or removed item, keyed by its Spotify binary ID.
 #[derive(prost::Message)]
 pub struct ChangedItem {
     #[prost(uint64, tag = "1")]
@@ -101,7 +97,6 @@ pub struct ChangedItem {
 }
 
 impl Session {
-    /// Reads a page of saved collection items.
     pub async fn collection_page(&self, request: &PageRequest) -> Result<PageResponse> {
         let bytes = http::read_proto(self, PAGING, CONTENT, request).await?;
         Ok(PageResponse::decode(bytes)?)
@@ -114,7 +109,6 @@ impl Session {
         Ok(DeltaResponse::decode(bytes)?)
     }
 
-    /// Applies updates to the saved collection or pins.
     pub async fn update_collection(
         &self,
         request: &WriteRequest,

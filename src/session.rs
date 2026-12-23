@@ -1,5 +1,3 @@
-//! API identity and Spotify service discovery for one account.
-
 use std::{future::Future, sync::Arc};
 
 use anyhow::{Context as _, Result};
@@ -11,14 +9,12 @@ use crate::{
     http::{self, Endpoints},
 };
 
-/// A signed-in account and its discovered Spotify servers.
 pub struct Session {
     oauth: Arc<OAuth>,
     endpoints: OnceCell<Discovered>,
     market: OnceCell<String>,
 }
 
-/// Keeps validated API bases in discovery order alongside the other service addresses.
 struct Discovered {
     endpoints: Endpoints,
     api_urls: Vec<Url>,
@@ -74,7 +70,6 @@ impl Session {
         self.oauth.pairing_code(client_id, challenge, jkt).await
     }
 
-    /// Gets a valid bearer for Spotify requests.
     pub(crate) async fn access_token(&self) -> Result<String> {
         self.oauth.token().await
     }
@@ -96,7 +91,6 @@ impl Session {
         }
     }
 
-    /// Discovered access-point addresses for native Spotify audio connections.
     pub(crate) async fn access_points(&self) -> Result<&[String]> {
         Ok(&self.endpoints().await?.endpoints.accesspoint)
     }
@@ -106,7 +100,6 @@ impl Session {
         Ok(&self.endpoints().await?.api_urls)
     }
 
-    /// Returns the Dealer hosts supplied in the discovery response.
     pub(crate) async fn dealer_urls(&self) -> Result<Vec<Url>> {
         Ok(self
             .endpoints()

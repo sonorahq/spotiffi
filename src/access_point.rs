@@ -82,7 +82,6 @@ const PRIME: &[u8] = &[
 
 type MediaKey = ([u8; 16], [u8; 20]);
 
-/// Lazily opens the account's audio-key connection and records key throttling.
 pub struct AudioKeys {
     session: Arc<Session>,
     device_id: String,
@@ -90,7 +89,6 @@ pub struct AudioKeys {
 }
 
 impl AudioKeys {
-    /// Binds a lazy audio-key connection to one account and device.
     pub fn new(session: Arc<Session>, device_id: String) -> Self {
         Self {
             session,
@@ -120,7 +118,6 @@ impl AudioKeys {
     }
 }
 
-/// A Spotify-authorized connection for audio keys and account attributes.
 #[derive(Clone)]
 struct AccessPoint(Arc<Inner>);
 
@@ -136,7 +133,6 @@ struct Request {
     deadline: Instant,
 }
 
-/// Spotify's rejection of an access-point login or audio-key request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioKeyError {
     Denied,
@@ -198,7 +194,6 @@ impl AccessPoint {
         self.0.requests.is_closed()
     }
 
-    /// Requests the key from the signed-in access point without sending it to the CDN.
     async fn audio_key(&self, track: [u8; 16], file: [u8; 20]) -> Result<[u8; 16]> {
         if *self.0.account.borrow() == Some(false) {
             return Err(AudioKeyError::Premium.into());
@@ -228,7 +223,6 @@ impl Drop for Inner {
     }
 }
 
-/// Reads the canonical account ID from an authenticated access-point welcome.
 pub(crate) async fn account_username(token: &str) -> Result<String> {
     let endpoints = crate::http::discover().await?;
     let device = format!("{:032x}", fastrand::u128(..));
@@ -237,7 +231,6 @@ pub(crate) async fn account_username(token: &str) -> Result<String> {
     Ok(username)
 }
 
-/// Reads the market announced after an authenticated access-point login.
 pub(crate) async fn account_market(
     addresses: &[String],
     token: &str,
@@ -313,9 +306,9 @@ async fn login(host: &str, port: u16, token: &str, device: &str) -> Result<(Sock
             cpu_family: cpu as i32,
             os: os as i32,
             device_id: Some(device.to_owned()),
-            system_information_string: Some("Sonora".to_owned()),
+            system_information_string: Some(env!("CARGO_PKG_NAME").to_owned()),
         },
-        version_string: Some(format!("Sonora {}", agent::version())),
+        version_string: Some(crate::IDENTITY.to_owned()),
     };
     socket.send((LOGIN, packet.encode_to_vec())).await?;
     let (command, body) = socket
@@ -497,7 +490,6 @@ struct Codec {
 
 type Socket = Framed<TcpStream, Codec>;
 
-/// Authenticates the access point before creating the encrypted packet transport.
 async fn handshake(mut tcp: TcpStream) -> Result<Socket> {
     let mut entropy = [0; 95 + 16];
     SystemRandom::new()

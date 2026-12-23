@@ -1,5 +1,3 @@
-//! User profile views and the public playlist cards they carry.
-
 use anyhow::Result;
 
 use super::component;
@@ -7,7 +5,6 @@ use crate::{Session, http};
 
 const ENDPOINT: &str = "/user-profile-view/v3/profile";
 
-/// Profile, audience counts, and public playlists from one profile-view request.
 #[derive(prost::Message)]
 pub struct Profile {
     #[prost(string, tag = "1")]
@@ -72,7 +69,6 @@ pub struct Profile {
     // pub social_handle_info: Option<SocialHandleInfo>,
 }
 
-/// Public playlist card embedded in a user profile.
 #[derive(prost::Message)]
 pub struct PublicPlaylist {
     #[prost(string, tag = "1")]
@@ -92,7 +88,6 @@ pub struct PublicPlaylist {
 }
 
 impl Session {
-    /// Reads one profile and its public playlists.
     pub async fn profile(&self, username: &str, playlist_limit: u32) -> Result<Profile> {
         let path = format!(
             "{}/{}?playlist_limit={playlist_limit}&artist_limit=0",

@@ -1,7 +1,3 @@
-//! Native audio access-point authentication.
-//!
-//! These login messages authenticate the TCP session for audio keys.
-
 #[derive(prost::Message)]
 pub struct ClientResponseEncrypted {
     #[prost(message, required, tag = "10")]

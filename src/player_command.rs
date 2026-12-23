@@ -1,5 +1,3 @@
-//! Compressed JSON commands for Spotify Connect devices.
-
 use std::time::Duration;
 
 use anyhow::Result;
@@ -17,7 +15,6 @@ use crate::{
 
 const PLAYER_COMMAND: &str = "/connect-state/v1/player/command";
 
-/// A target and the Dealer registration used to send it commands.
 pub struct ConnectDevice<'a> {
     session: &'a Session,
     from: &'a str,
@@ -25,7 +22,6 @@ pub struct ConnectDevice<'a> {
     connection: &'a str,
 }
 
-/// A request to start playback, optionally at a particular occurrence.
 pub struct Play<'a> {
     pub context_uri: &'a str,
     pub context_url: &'a str,
@@ -85,7 +81,6 @@ impl ConnectDevice<'_> {
             .await
     }
 
-    /// Sets the two Spotify repeat flags.
     pub async fn repeat(&self, context: bool, track: bool) -> Result<()> {
         self.send(json!({ "endpoint": "set_options", "repeating_context": context, "repeating_track": track })).await
     }
@@ -112,7 +107,6 @@ impl ConnectDevice<'_> {
             .await
     }
 
-    /// Skips directly to an occurrence on the requested side of the queue.
     pub async fn skip_to(&self, target: &ProvidedTrack, forward: bool) -> Result<()> {
         self.skip(forward, Some(target)).await
     }
@@ -161,7 +155,6 @@ impl ConnectDevice<'_> {
         .await
     }
 
-    /// Starts a context, with an optional occurrence and playback options.
     pub async fn play(&self, play: Play<'_>) -> Result<()> {
         let mut options = json!({
             "seek_to": play.position.as_millis() as u64,

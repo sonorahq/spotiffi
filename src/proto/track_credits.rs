@@ -1,5 +1,3 @@
-//! The credits of one track as the desktop client's credits dialog shows them.
-
 use anyhow::Result;
 use serde::Deserialize;
 
@@ -8,7 +6,6 @@ use crate::{Session, http};
 
 const ENDPOINT: &str = "/track-credits-view/v0/experimental";
 
-/// Everyone Spotify credits on a track, grouped as its credits dialog groups them.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TrackCredits {
@@ -43,7 +40,6 @@ pub struct CreditedArtist {
 }
 
 impl Session {
-    /// Reads everyone Spotify credits on a track.
     pub async fn track_credits(&self, track_id: &str) -> Result<TrackCredits> {
         let path = format!("{ENDPOINT}/{}/credits", component(track_id));
         http::get_json(self, &path, reqwest::header::HeaderMap::new()).await

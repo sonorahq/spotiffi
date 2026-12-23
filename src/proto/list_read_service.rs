@@ -1,5 +1,3 @@
-//! ListReadService requests and projected list metadata.
-
 use std::collections::HashMap;
 
 use anyhow::{Context as _, Result};
@@ -10,14 +8,12 @@ use crate::{Session, http};
 
 const GET_LISTS: &str = "/playlist/spotify.list.v1.ListReadService/GetLists";
 
-/// Batch of playlist and root-list reads sent to `GetLists`.
 #[derive(prost::Message)]
 struct GetListsRequest {
     #[prost(message, repeated, tag = "1")]
     pub requests: Vec<GetListRequest>,
 }
 
-/// Identifies one list and selects the fields to return.
 #[derive(prost::Message)]
 struct GetListRequest {
     #[prost(message, required, tag = "1")]
@@ -26,7 +22,6 @@ struct GetListRequest {
     pub options: RequestOptions,
 }
 
-/// Spotify URI of a playlist or a user’s root list.
 #[derive(prost::Message)]
 struct ListIdentifier {
     #[prost(string, tag = "1")]
@@ -35,7 +30,6 @@ struct ListIdentifier {
     pub revision: Bytes,
 }
 
-/// Options for reading one list, including the response field selection.
 #[derive(prost::Message)]
 struct RequestOptions {
     #[prost(message, required, tag = "4")]
@@ -44,7 +38,6 @@ struct RequestOptions {
     pub pagination: Option<Pagination>,
 }
 
-/// A bounded window into an ordered list.
 #[derive(prost::Message)]
 struct Pagination {
     #[prost(int32, tag = "1")]
@@ -53,21 +46,18 @@ struct Pagination {
     pub offset: i32,
 }
 
-/// Top-level selection of fields in the list response.
 #[derive(prost::Message)]
 struct RequestedFields {
     #[prost(message, required, tag = "2")]
     pub list_response: ListResponseRequestedFields,
 }
 
-/// Selects the fields to return from the response’s list entity.
 #[derive(prost::Message)]
 struct ListResponseRequestedFields {
     #[prost(message, required, tag = "1")]
     pub entity: ListEntityRequestedFields,
 }
 
-/// Selects list-level, entry, and referenced-list attributes.
 #[derive(prost::Message)]
 struct ListEntityRequestedFields {
     #[prost(message, optional, tag = "1")]
@@ -78,21 +68,18 @@ struct ListEntityRequestedFields {
     pub meta_items: Option<MetaItemsRequestedFields>,
 }
 
-/// Selects the attributes returned for each list entry.
 #[derive(prost::Message)]
 struct ItemRequestedFields {
     #[prost(message, optional, tag = "2")]
     pub attributes: Option<AttributesRequestedFields>,
 }
 
-/// Set of attribute IDs to include in a response.
 #[derive(prost::Message)]
 struct AttributesRequestedFields {
     #[prost(enumeration = "AttributeKind", repeated, tag = "1")]
     pub requested_field: Vec<i32>,
 }
 
-/// Per-list results in the order they were requested.
 #[derive(prost::Message)]
 struct GetListsResponse {
     // Decode each embedded message separately so malformed entries cannot hide good rows.
@@ -120,7 +107,6 @@ impl GetListsResponse {
     }
 }
 
-/// One requested list and its revision or error information.
 #[derive(prost::Message)]
 struct GetListResponse {
     #[prost(message, optional, tag = "1")]
@@ -129,7 +115,6 @@ struct GetListResponse {
     pub info: Option<ResponseInfo>,
 }
 
-/// Playlist or root list with entries and metadata for referenced lists.
 #[derive(prost::Message)]
 pub struct ListEntity {
     #[prost(message, optional, tag = "1")]
@@ -154,14 +139,12 @@ pub struct ProjectedMetaItem {
     // pub info: Option<ResponseInfo>,
 }
 
-/// One entry in a playlist or root list.
 #[derive(prost::Message)]
 pub struct ListItem {
     #[prost(message, optional, tag = "2")]
     pub attributes: Option<Attributes>,
 }
 
-/// Projected attributes for a list or entry.
 #[derive(PartialEq, prost::Message)]
 pub struct Attributes {
     #[prost(string, tag = "1")]
@@ -229,14 +212,12 @@ pub struct FormatAttributes {
     pub entries: HashMap<String, String>,
 }
 
-/// Available artwork URLs for a list, in Spotify’s response order.
 #[derive(PartialEq, prost::Message)]
 pub struct PictureSizes {
     #[prost(message, repeated, tag = "1")]
     pub picture_size: Vec<ProjectedPictureSize>,
 }
 
-/// Artwork URL for one size variant.
 #[derive(PartialEq, prost::Message)]
 pub struct ProjectedPictureSize {
     #[prost(string, tag = "1")]
@@ -245,7 +226,6 @@ pub struct ProjectedPictureSize {
     pub url: String,
 }
 
-/// Revision and possible error for an individual list read.
 #[derive(prost::Message)]
 struct ResponseInfo {
     #[prost(message, optional, tag = "1")]
@@ -254,14 +234,12 @@ struct ResponseInfo {
     pub revision: Bytes,
 }
 
-/// Spotify’s error message for a failed list read.
 #[derive(prost::Message)]
 struct RequestError {
     #[prost(string, tag = "6")]
     pub message: String,
 }
 
-/// Attribute IDs that can be requested from `GetLists`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, prost::Enumeration)]
 pub enum AttributeKind {
     Unspecified = 0,
@@ -280,7 +258,6 @@ pub enum AttributeKind {
     FormatListAttributes = 24,
 }
 
-/// A list URI and an optional entry window.
 pub struct ListQuery {
     pub uri: String,
     pub page: Option<i32>,
@@ -297,7 +274,6 @@ impl ListQuery {
     }
 }
 
-/// Attributes to return for the list, its entries, and the lists those entries reference.
 #[derive(Clone, Copy, Default)]
 pub struct ListProjection<'a> {
     pub list: &'a [AttributeKind],
@@ -331,7 +307,6 @@ impl ListProjection<'_> {
 }
 
 impl Session {
-    /// Reads a single list with the same field and pagination rules as a batch.
     pub async fn get_list(
         &self,
         query: &ListQuery,

@@ -1,5 +1,3 @@
-//! Casita Home feed messages.
-
 use anyhow::Result;
 use reqwest::header::HeaderMap;
 
@@ -8,7 +6,6 @@ use crate::{Session, http};
 
 const ENDPOINT: &str = "/casita/v1/home/default";
 
-/// A resolved feed with its sections in display order.
 #[derive(prost::Message)]
 pub struct ResolvedHome {
     #[prost(message, optional, tag = "1")]
@@ -31,14 +28,12 @@ pub struct ResolvedHome {
 //     pub traits: Option<super::extended_metadata::BatchedExtensionResponse>,
 // }
 
-/// The ordered sections of a Casita feed.
 #[derive(prost::Message)]
 pub struct HomeStructure {
     #[prost(message, repeated, tag = "1")]
     pub sections: Vec<Section>,
 }
 
-/// Shortcut and catalogue shelves in the Home feed.
 #[derive(prost::Message)]
 pub struct Section {
     // #[prost(message, optional, tag = "1")]
@@ -127,7 +122,6 @@ pub struct Section {
     // pub top_story_feed_card: Option<TopStoryFeedCard>,
 }
 
-/// A section highlighting one release.
 #[derive(prost::Message)]
 pub struct SingleItem {
     #[prost(message, optional, tag = "1")]
@@ -136,7 +130,6 @@ pub struct SingleItem {
     pub item: Option<Item>,
 }
 
-/// A titled row whose item references are nested in the provided card set.
 #[derive(prost::Message)]
 pub struct Shelf {
     #[prost(message, optional, tag = "1")]
@@ -145,7 +138,6 @@ pub struct Shelf {
     pub provided: Option<Provided>,
 }
 
-/// A plain or entity-templated server heading.
 #[derive(prost::Message)]
 pub struct Heading {
     // #[prost(message, optional, tag = "1")]
@@ -162,7 +154,6 @@ pub struct Heading {
     pub static_enriched: Option<StaticEnrichedHeading>,
 }
 
-/// A server-formatted title with an optional subtitle and action.
 #[derive(prost::Message)]
 pub struct HeadingWithDescription {
     #[prost(string, tag = "1")]
@@ -175,7 +166,6 @@ pub struct HeadingWithDescription {
     // pub navigation_action: Option<NavigationAction>,
 }
 
-/// A server-formatted title with richer presentation metadata.
 #[derive(prost::Message)]
 pub struct StaticEnrichedHeading {
     #[prost(string, tag = "1")]
@@ -188,7 +178,6 @@ pub struct StaticEnrichedHeading {
     // pub navigation_uri: String,
 }
 
-/// A heading with ready-to-display text.
 #[derive(prost::Message)]
 pub struct TextHeading {
     #[prost(string, tag = "1")]
@@ -199,7 +188,6 @@ pub struct TextHeading {
     // pub navigation_action: Option<NavigationAction>,
 }
 
-/// A translated template whose numbered placeholders refer to entities.
 #[derive(prost::Message)]
 pub struct EnrichedHeading {
     #[prost(string, tag = "1")]
@@ -210,28 +198,24 @@ pub struct EnrichedHeading {
     // pub encore_icon_name: String,
 }
 
-/// The display name used to fill a heading placeholder.
 #[derive(prost::Message)]
 pub struct HeadingEntity {
     #[prost(string, tag = "1")]
     pub name: String,
 }
 
-/// A shelf populated in the initial Home response.
 #[derive(prost::Message)]
 pub struct Provided {
     #[prost(message, optional, tag = "1")]
     pub items: Option<Items>,
 }
 
-/// Entity references in shelf order.
 #[derive(prost::Message)]
 pub struct Items {
     #[prost(message, repeated, tag = "1")]
     pub entries: Vec<Item>,
 }
 
-/// A card's Spotify URI.
 #[derive(prost::Message)]
 pub struct Item {
     #[prost(string, tag = "1")]
@@ -241,7 +225,6 @@ pub struct Item {
 }
 
 impl Session {
-    /// Loads personalized shelves for a timezone.
     pub async fn home(&self, timezone: &str) -> Result<ResolvedHome> {
         http::get(
             self,

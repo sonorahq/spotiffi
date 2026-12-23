@@ -1,5 +1,3 @@
-//! SequenceProxy context and page messages.
-
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context as _, Result};
@@ -15,7 +13,6 @@ const RESOLVE_CONTEXT: &str =
 const RESOLVE_PAGE: &str =
     "/sequence-proxy/spotify.sequenceproxy.v1.SequenceProxyService/ResolvePage";
 
-/// A batch of context queries and the device making them.
 #[derive(prost::Message)]
 struct ContextRequest {
     #[prost(message, repeated, tag = "1")]
@@ -24,21 +21,18 @@ struct ContextRequest {
     pub client: Option<Client>,
 }
 
-/// Identifies a context by its Spotify URI.
 #[derive(prost::Message)]
 struct Query {
     #[prost(string, tag = "1")]
     pub context_id: String,
 }
 
-/// Client identity sent with a context request.
 #[derive(prost::Message)]
 struct Client {
     #[prost(message, optional, tag = "1")]
     pub device: Option<Device>,
 }
 
-/// Identifies the Spotify Connect device resolving the context.
 #[derive(prost::Message)]
 struct Device {
     #[prost(string, tag = "2")]
@@ -52,7 +46,6 @@ struct ContextResponse {
     pub results: HashMap<u32, ContextResult>,
 }
 
-/// A resolved context or a per-query service error.
 #[derive(PartialEq, prost::Message)]
 struct ContextResult {
     /// Encoded service error. The nested schema is unverified.
@@ -62,7 +55,6 @@ struct ContextResult {
     pub context: Option<Context>,
 }
 
-/// The inline or paginated sequence for a context.
 #[derive(PartialEq, prost::Message)]
 struct Context {
     // #[prost(bytes, optional, tag = "1")]
@@ -79,14 +71,12 @@ struct Context {
     pub chain_sequence: Option<ChainSequence>,
 }
 
-/// An ordered list of occurrences in the context.
 #[derive(PartialEq, prost::Message)]
 struct Sequence {
     #[prost(message, repeated, tag = "1")]
     pub children: Vec<Child>,
 }
 
-/// A child context and the occurrence ID Spotify assigns it in this sequence.
 #[derive(PartialEq, prost::Message)]
 struct Child {
     #[prost(string, tag = "1")]
@@ -97,21 +87,18 @@ struct Child {
     pub metadata: Option<Metadata>,
 }
 
-/// String metadata for a resolved context or a child occurrence.
 #[derive(PartialEq, prost::Message)]
 struct Metadata {
     #[prost(map = "string, string", tag = "1")]
     pub values: HashMap<String, String>,
 }
 
-/// A sequence with its pages listed in playback order.
 #[derive(PartialEq, prost::Message)]
 struct PagedSequence {
     #[prost(message, repeated, tag = "1")]
     pub pages: Vec<Page>,
 }
 
-/// The first page and continuation of a linked sequence.
 #[derive(PartialEq, prost::Message)]
 struct ChainSequence {
     #[prost(message, optional, tag = "1")]
@@ -129,7 +116,6 @@ struct Page {
     pub children: Vec<Child>,
 }
 
-/// A batch of page queries and the device making them.
 #[derive(prost::Message)]
 struct PageRequest {
     #[prost(message, repeated, tag = "1")]
@@ -138,7 +124,6 @@ struct PageRequest {
     pub client: Option<Client>,
 }
 
-/// An opaque page ID paired with its context.
 #[derive(prost::Message)]
 struct PageQuery {
     #[prost(bytes = "bytes", tag = "1")]
@@ -154,7 +139,6 @@ struct PageResponse {
     pub results: HashMap<u32, PageResult>,
 }
 
-/// The page's children and the next ID for a linked sequence.
 #[derive(PartialEq, prost::Message)]
 struct PageResult {
     /// Encoded service error. The nested schema is unverified.

@@ -1,5 +1,3 @@
-//! Storage resolver replies for native playback and downloads.
-
 use anyhow::Result;
 use reqwest::{Url, header::HeaderMap};
 
@@ -18,7 +16,6 @@ struct StorageResolveResponse {
 }
 
 impl Session {
-    /// Resolves a file's signed audio URLs.
     pub async fn audio_urls(&self, file_id: &str) -> Result<Vec<String>> {
         anyhow::ensure!(
             file_id.len() == 40 && file_id.bytes().all(|byte| byte.is_ascii_hexdigit()),

@@ -1,5 +1,3 @@
-//! Spotify Dealer WebSocket lifecycle and wire envelopes.
-
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::sync::Arc;
@@ -40,16 +38,13 @@ const RETRY_LAST: Duration = Duration::from_secs(60);
 const MAX_DECODED: u64 = 16 * 1024 * 1024;
 const EVENT_CAPACITY: usize = 16;
 
-/// The TLS WebSocket used for one Dealer connection.
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-/// A decoded Dealer push, before routing to Connect or the library.
 pub struct Message {
     pub uri: String,
     payload: PayloadValue,
 }
 
-/// The wire representation of a push's single payload.
 enum PayloadValue {
     Empty,
     Raw(Bytes),
@@ -70,7 +65,6 @@ pub struct Dealer {
     events: Receiver<Event>,
 }
 
-/// A notification, command, or connection change from Spotify's Dealer.
 pub enum Event {
     Connected(String),
     Disconnected,
@@ -138,7 +132,6 @@ impl Drop for Dealer {
 }
 
 impl Message {
-    /// Decodes the JSON payload used by Jam notifications.
     pub fn decode_json<M: serde::de::DeserializeOwned>(self) -> Result<M> {
         let PayloadValue::Json(value) = self.payload else {
             anyhow::bail!("expected a JSON Dealer payload");
@@ -146,7 +139,6 @@ impl Message {
         Ok(serde_json::from_value(value)?)
     }
 
-    /// Whether Dealer carried a binary message.
     pub fn has_protobuf(&self) -> bool {
         matches!(&self.payload, PayloadValue::Raw(_))
     }
@@ -407,7 +399,6 @@ fn decode(bytes: Vec<u8>, headers: &HashMap<String, String>) -> Result<Vec<u8>> 
     Ok(decoded)
 }
 
-/// Spotify’s Dealer player commands.
 #[derive(Deserialize)]
 #[serde(tag = "endpoint", rename_all = "snake_case")]
 pub enum Command {
@@ -464,7 +455,6 @@ pub struct ContextRef {
     pub url: Option<String>,
 }
 
-/// The context and start position requested by another device.
 #[derive(Deserialize)]
 pub struct PlayCommand {
     pub context: Context,

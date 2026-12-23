@@ -1,5 +1,3 @@
-//! Spotify playlist JPEG uploads.
-
 use anyhow::Result;
 use bytes::Bytes;
 use reqwest::header::{self, HeaderMap, HeaderValue};

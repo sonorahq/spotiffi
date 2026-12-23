@@ -1,5 +1,3 @@
-//! Spotify track URIs and binary and base62 catalogue IDs.
-
 pub const TRACK_PREFIX: &str = "spotify:track:";
 
 /// Returns the ID from a nonempty Spotify track URI.
@@ -33,12 +31,10 @@ impl CatalogueId<'_> {
     }
 }
 
-/// Encodes a binary catalogue ID as Spotify’s 22-character text ID.
 pub fn base62(gid: &[u8]) -> Option<String> {
     String::from_utf8(base62_bytes(gid)?.to_vec()).ok()
 }
 
-/// Encodes a 16-byte catalogue ID for callers that only need to compare its text.
 pub fn base62_bytes(gid: &[u8]) -> Option<[u8; 22]> {
     const DIGITS: &[u8; 62] = b"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
     let mut value = u128::from_be_bytes(gid.try_into().ok()?);
@@ -50,7 +46,6 @@ pub fn base62_bytes(gid: &[u8]) -> Option<[u8; 22]> {
     Some(encoded)
 }
 
-/// Decodes the 22-character Spotify ID into the 16 bytes used by the access point.
 pub fn raw_id(id: &str) -> Option<[u8; 16]> {
     if id.len() != 22 {
         return None;

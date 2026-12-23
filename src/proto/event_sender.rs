@@ -31,7 +31,6 @@ struct PublishEventsRequest {
     event: Vec<EventEnvelope>,
 }
 
-/// One event, under the `message` fragment, with the fragments that say who sent it.
 #[derive(prost::Message)]
 struct EventEnvelope {
     #[prost(string, tag = "2")]
@@ -61,7 +60,7 @@ struct ClientId {
 }
 
 /// One track playing from where it started to where playback left it. The tags are Spotify's,
-/// and only the fields Sonora fills are listed.
+/// and only the fields filled here are listed.
 #[derive(prost::Message)]
 pub struct RawCoreStream {
     /// `playbtn`, `trackdone` or `fwdbtn`.
@@ -138,7 +137,6 @@ pub async fn publish(session: &Session, name: &str, event: &impl Message) -> Res
     Ok(())
 }
 
-/// The raw bytes of a hex string such as the client id.
 fn hex(text: &str) -> Vec<u8> {
     text.as_bytes()
         .chunks(2)

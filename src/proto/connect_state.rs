@@ -1,5 +1,3 @@
-//! Connect device state, playback contexts, and transfers.
-
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -271,14 +269,12 @@ pub struct SetVolumeCommand {
     // pub group_instance: Option<String>,
 }
 
-/// Track providers suppressed for this player.
 #[derive(prost::Message)]
 pub struct Suppressions {
     #[prost(string, repeated, tag = "1")]
     pub providers: Vec<String>,
 }
 
-/// Reported track, queue, playback flags, and timing for a Connect session.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "Spotify assigns distinct wire fields"
@@ -367,7 +363,6 @@ pub struct PlayerState {
 //     pub total_ads_in_break_estimate: i64,
 // }
 
-/// Origin of a playback session and the feature or device that started it.
 #[derive(prost::Message)]
 pub struct PlayOrigin {
     // #[prost(string, tag = "1")]
@@ -688,7 +683,6 @@ fn track_gid<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Bytes>, D::Er
 }
 
 impl Session {
-    /// Publishes device state and returns the current account cluster.
     pub async fn put_device_state(
         &self,
         device: &str,
@@ -720,14 +714,12 @@ impl Session {
         .map(drop)
     }
 
-    /// Unregisters a device from Spotify Connect.
     pub async fn unregister_device(&self, device: &str) -> Result<()> {
         self.device_state(device, "", Method::DELETE, "", Bytes::new())
             .await
             .map(drop)
     }
 
-    /// Sets the volume of another Spotify Connect device.
     pub(crate) async fn set_volume(
         &self,
         from: &str,
@@ -749,7 +741,6 @@ impl Session {
         .await
     }
 
-    /// Transfers playback between devices and restores the paused state.
     pub(crate) async fn transfer_playback(
         &self,
         from: &str,
@@ -849,7 +840,6 @@ impl ProvidedTrack {
             .or(Some(reported))
     }
 
-    /// Whether the occurrence was added explicitly to the queue.
     pub fn is_queued(&self) -> bool {
         self.provider == "queue"
             || self
@@ -866,7 +856,6 @@ impl ProvidedTrack {
             .is_some_and(|value| value == "true")
     }
 
-    /// The account that added the track, when Spotify supplies it.
     pub fn added_by(&self) -> Option<&str> {
         ["added_by", "added_by_username", "adder", "queued_by"]
             .iter()
@@ -892,7 +881,6 @@ impl ContextTrack {
 }
 
 impl TransferState {
-    /// Decodes the transfer state embedded in a Dealer command.
     pub fn from_command_data(data: &str) -> Result<Self> {
         use base64::engine::general_purpose::STANDARD;
         Ok(Self::decode(Bytes::from(STANDARD.decode(data)?))?)
