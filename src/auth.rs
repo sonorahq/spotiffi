@@ -770,6 +770,119 @@ fn write(path: &Path, stored: &Stored) -> Result<()> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_callback_counts_only_with_its_own_path_and_state() {
+        let redirect = Url::parse("http://127.0.0.1:8898/login").unwrap();
+        let read =
+            |target: &str| callback_code(&format!("{target} HTTP/1.1\r\n"), &redirect, "secret");
+        assert!(matches!(
+            read("GET /login?code=a%2Fb&state=secret"),
+            Some(Ok(code)) if code == "a/b"
+        ));
+        assert!(matches!(
+            read("GET /login?error=access_denied&state=secret"),
+            Some(Err(AuthError::Cancelled))
+        ));
+        assert!(matches!(
+            read("GET /login?error=server_error&state=secret"),
+            Some(Err(AuthError::Refused))
+        ));
+        for target in [
+            "POST /login?code=a&state=secret",
+            "GET /favicon.ico?code=a&state=secret",
+            "GET /login?code=a",
+            "GET /login?code=a&state=guess",
+            "GET /login?code=a&state=secret&state=guess",
+            "GET /login?error=access_denied&state=guess",
+            "GET /login?code=&state=secret",
+            "GET /login",
+        ] {
+            assert!(read(target).is_none(), "{target}");
+        }
+    }
+
+    #[test]
+    fn the_callback_listens_only_on_a_literal_loopback_address() {
+        for (redirect, expected) in [
+            ("http://127.0.0.1:8898/login", Some("127.0.0.1:8898")),
+            ("http://[::1]:8898/login", Some("[::1]:8898")),
+            ("https://127.0.0.1:8898/login", None),
+            ("http://localhost:8898/login", None),
+            ("http://0.0.0.0:8898/login", None),
+            ("http://192.168.1.2:8898/login", None),
+        ] {
+            let address = socket_address(&Url::parse(redirect).unwrap());
+            assert_eq!(address, expected.map(|address| address.parse().unwrap()));
+        }
+    }
+
+    #[test]
+    fn a_grant_saved_before_login5_still_renews_by_refresh_token() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("grant.json");
+        std::fs::write(
+            &path,
+            r#"{"client_id":"client","username":"listener","refresh_token":"grant"}"#,
+        )?;
+        let auth = OAuth::restore(path.clone(), "client")?.unwrap();
+        assert!(auth.renewal.is_refresh());
+        assert!(auth.has_current_grant());
+        assert!(OAuth::restore(path, "another client").is_err());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn signing_out_stops_a_login_from_saving_its_grant() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("grant.json");
+        let response = || TokenResponse {
+            access_token: "bearer".into(),
+            expires_in: 3600,
+            refresh_token: Some("grant".into()),
+            username: Some("listener".into()),
+        };
+        let login = begin_login(path.clone())?;
+        OAuth::forget(&path);
+        let error = OAuth::save_login(&login, "client", response())
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(error.downcast_ref(), Some(AuthError::Cancelled)));
+        assert!(!OAuth::stored(&path));
+
+        let login = begin_login(path.clone())?;
+        OAuth::save_login(&login, "client", response()).await?;
+        assert!(OAuth::stored(&path));
+        Ok(())
+    }
+
+    #[test]
+    fn a_rotation_the_disk_refused_is_saved_later() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("grant.json");
+        let grant = Stored {
+            client_id: "client".into(),
+            username: "listener".into(),
+            refresh_token: "old".into(),
+            renewal: Renewal::Refresh,
+            device_id: String::new(),
+        };
+        write(&path, &grant)?;
+        let auth = OAuth::restore(path.clone(), "client")?.unwrap();
+
+        // a directory in the file's place makes every read fail
+        std::fs::remove_file(&path)?;
+        std::fs::create_dir(&path)?;
+        auth.keep_grant(Some("new"))?;
+        std::fs::remove_dir(&path)?;
+        write(&path, &grant)?;
+
+        auth.keep_grant(None)?;
+        assert_eq!(saved(&path)?.unwrap().refresh_token, "new");
+        assert!(auth.has_current_grant());
+        Ok(())
+    }
+
     #[tokio::test]
     async fn cancellation_keeps_the_rotated_grant_and_shares_the_new_token() -> Result<()> {
         let dir = tempfile::tempdir()?;

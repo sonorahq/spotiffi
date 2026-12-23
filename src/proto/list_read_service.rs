@@ -371,3 +371,41 @@ impl Session {
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use prost::Message as _;
+
+    use super::*;
+
+    #[test]
+    fn a_broken_list_does_not_hide_the_others_in_its_batch() {
+        let readable = GetListResponse {
+            entity: Some(ListEntity::default()),
+            info: Some(ResponseInfo {
+                request_error: None,
+                revision: Bytes::from_static(b"rev"),
+            }),
+        };
+        let refused = GetListResponse {
+            entity: None,
+            info: Some(ResponseInfo {
+                request_error: Some(RequestError {
+                    message: "gone".into(),
+                }),
+                revision: Bytes::new(),
+            }),
+        };
+        let answer = GetListsResponse {
+            responses: vec![
+                Bytes::from_static(b"\xff"),
+                refused.encode_to_vec().into(),
+                readable.encode_to_vec().into(),
+            ],
+        };
+        assert!(answer.list(0).is_err());
+        assert!(answer.list(1).unwrap_err().to_string().contains("gone"));
+        assert_eq!(answer.list(2).unwrap().1, "rev");
+        assert!(answer.list(3).is_err());
+    }
+}

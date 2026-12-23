@@ -405,3 +405,86 @@ fn initialize_tls() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use flate2::{Compression, write::GzEncoder};
+    use tokio_tungstenite::tungstenite::http;
+
+    use super::*;
+
+    fn answer(status: u16, encoding: &str, body: Vec<u8>) -> Response {
+        http::Response::builder()
+            .status(status)
+            .header("content-encoding", encoding)
+            .body(body)
+            .unwrap()
+            .into()
+    }
+
+    #[test]
+    fn only_bare_spotify_hosts_from_discovery_get_the_bearer() {
+        for address in ["gew4-spclient.spotify.com:443", "dealer.spotify.com"] {
+            assert!(regional_url("https", address).is_some(), "{address}");
+        }
+        for address in [
+            "spotify.com.example.org",
+            "evilspotify.com",
+            "spclient.spotify.com@example.org",
+            "user:password@spclient.spotify.com",
+            "spclient.spotify.com/path",
+            "spclient.spotify.com?query",
+            "example.org#.spotify.com",
+            "",
+        ] {
+            assert!(regional_url("https", address).is_none(), "{address}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_move_on_only_after_a_transient_failure() {
+        let hosts =
+            ["https://a.spotify.com", "https://b.spotify.com"].map(|url| url.parse().unwrap());
+        for (hosts, status, expected) in [
+            (&hosts[..], 503, 2),
+            (&hosts[..1], 503, 2),
+            (&hosts[..], 401, 1),
+            (&hosts[..], 404, 1),
+            (&hosts[..], 429, 1),
+            (&hosts[..], 200, 1),
+        ] {
+            let mut asked = Vec::new();
+            let result = read_hosts(hosts, |host| {
+                asked.push(host);
+                async move { response_bytes(answer(status, "identity", Vec::new())).await }
+            })
+            .await;
+            assert_eq!(result.is_ok(), status == 200);
+            assert_eq!(asked.len(), expected, "{status} from {} hosts", hosts.len());
+            assert_eq!(
+                asked.last(),
+                hosts.iter().take(expected).next_back().as_ref()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn bodies_are_unpacked_and_redirects_are_errors() {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(b"catalogue").unwrap();
+        let packed = answer(200, "GZIP", gzip.finish().unwrap());
+        assert_eq!(response_bytes(packed).await.unwrap(), "catalogue");
+        assert!(
+            response_bytes(answer(302, "identity", Vec::new()))
+                .await
+                .is_err()
+        );
+        assert!(
+            response_bytes(answer(200, "gzip", b"not gzip".to_vec()))
+                .await
+                .is_err()
+        );
+    }
+}

@@ -476,3 +476,159 @@ pub struct Skip {
     pub track_uid: Option<String>,
     pub track_index: Option<u32>,
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use flate2::{Compression, write::GzEncoder};
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::accept_async;
+
+    use super::*;
+
+    fn gzip(bytes: &[u8]) -> String {
+        let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
+        gzip.write_all(bytes).unwrap();
+        STANDARD.encode(gzip.finish().unwrap())
+    }
+
+    /// Reads one frame the way the socket worker does, along with the replies it queued.
+    fn read(frame: Value) -> (Result<Option<Event>>, Vec<Frame>) {
+        let (send, mut replies) = unbounded_channel();
+        let event = event(serde_json::from_value(frame).unwrap(), &send);
+        let replies = std::iter::from_fn(|| replies.try_recv().ok()).collect();
+        (event, replies)
+    }
+
+    fn command(ident: &str, body: &str) -> Value {
+        json!({
+            "type": "request",
+            "key": "the key",
+            "message_ident": ident,
+            "headers": { "Transfer-Encoding": "gzip" },
+            "payload": { "compressed": gzip(body.as_bytes()) },
+        })
+    }
+
+    #[test]
+    fn a_topic_covers_its_subpaths_and_no_similar_names() {
+        for (uri, expected) in [
+            ("hm://collection/collection", true),
+            ("hm://collection/collection/listener/json", true),
+            ("hm://collection/collection?since=1", true),
+            ("hm://collection/collections", false),
+            ("hm://collection", false),
+        ] {
+            assert_eq!(topic(uri, "hm://collection/collection"), expected, "{uri}");
+        }
+    }
+
+    #[test]
+    fn commands_reach_the_app_and_unreadable_ones_are_declined() {
+        let body = r#"{"message_id":7,"sent_by_device_id":"phone","command":
+            {"endpoint":"seek_to","value":1500}}"#;
+        let (event, replies) = read(command(PLAYER_COMMAND, body));
+        let Ok(Some(Event::Command(request, reply))) = event else {
+            panic!("expected a command");
+        };
+        assert_eq!(
+            (request.message_id, request.sent_by_device_id.as_str()),
+            (7, "phone")
+        );
+        assert!(matches!(request.command, Command::SeekTo { value: 1500 }));
+        assert!(replies.is_empty());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply.frame(true).into_data()).unwrap(),
+            json!({"type": "reply", "key": "the key", "payload": {"success": true}})
+        );
+
+        for declined in [
+            command(PLAYER_COMMAND, "{}"),
+            command("hm://another/service", body),
+        ] {
+            let (event, replies) = read(declined);
+            assert!(matches!(event, Ok(None)));
+            assert_eq!(replies.len(), 1);
+            assert!(replies[0].to_text().unwrap().contains(r#""success":false"#));
+        }
+    }
+
+    #[test]
+    fn an_endpoint_this_client_does_not_know_is_still_a_command() {
+        let body = r#"{"message_id":1,"sent_by_device_id":"phone","command":
+            {"endpoint":"invented_tomorrow","value":{}}}"#;
+        let (event, _) = read(command(PLAYER_COMMAND, body));
+        let Ok(Some(Event::Command(request, _))) = event else {
+            panic!("expected a command");
+        };
+        assert!(matches!(request.command, Command::Unknown));
+    }
+
+    #[test]
+    fn rootlist_notices_carry_the_revision_in_either_field() {
+        let revision = |fields: &[u8]| {
+            let (event, _) = read(json!({
+                "type": "message",
+                "uri": "hm://playlist/v2/user/listener/rootlist",
+                "headers": { "transfer-encoding": "GZIP" },
+                "payloads": [gzip(fields)],
+            }));
+            let Ok(Some(Event::Message(message))) = event else {
+                panic!("expected a message");
+            };
+            message.rootlist_revision("listener")
+        };
+        let named = |uri: &str| {
+            let mut fields = vec![0x0a, uri.len() as u8];
+            fields.extend_from_slice(uri.as_bytes());
+            fields.extend_from_slice(b"\x12\x03rev");
+            fields
+        };
+        assert_eq!(revision(b"\x0a\x03rev").unwrap(), "rev");
+        assert_eq!(
+            revision(&named("spotify:user:listener:rootlist")).unwrap(),
+            "rev"
+        );
+        assert_eq!(revision(&named("spotify:user:friend:rootlist")), None);
+        assert_eq!(revision(b""), None);
+    }
+
+    #[tokio::test]
+    async fn commands_wait_for_the_connection_id() -> Result<()> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let address = format!("ws://{}", listener.local_addr()?);
+        let (client, server) = tokio::join!(connect_async(&address), async {
+            Ok::<_, anyhow::Error>(accept_async(listener.accept().await?.0).await?)
+        });
+        let (mut client, mut spotify) = (client?.0, server?);
+        let (send, mut events) = channel(EVENT_CAPACITY);
+        let worker = tokio::spawn(async move {
+            let mut delay = RETRY_LAST;
+            receive(&mut client, &send, &mut delay).await?;
+            Ok::<_, anyhow::Error>(delay)
+        });
+
+        let body = r#"{"message_id":1,"sent_by_device_id":"phone","command":{"endpoint":"pause"}}"#;
+        let pause = Frame::Text(command(PLAYER_COMMAND, body).to_string().into());
+        spotify.send(pause.clone()).await?;
+        let reply = spotify.next().await.context("no reply")??;
+        assert!(reply.to_text()?.contains(r#""success":false"#));
+
+        let announcement = json!({
+            "type": "message",
+            "uri": "hm://pusher/v1/connections/abc",
+            "headers": { "spotify-connection-id": "abc" },
+        });
+        spotify
+            .send(Frame::Text(announcement.to_string().into()))
+            .await?;
+        spotify.send(pause).await?;
+        assert!(matches!(events.recv().await, Some(Event::Connected(id)) if id == "abc"));
+        assert!(matches!(events.recv().await, Some(Event::Command(..))));
+
+        spotify.close(None).await?;
+        assert_eq!(worker.await??, RETRY_FIRST);
+        Ok(())
+    }
+}

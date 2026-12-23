@@ -359,3 +359,42 @@ fn sequence_client(device_id: &str) -> Client {
         }),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(url: &str, tracks: &[&str], next: &str) -> ContextPage {
+        ContextPage {
+            page_url: Some(url.into()),
+            next_page_url: Some(next.into()),
+            tracks: tracks
+                .iter()
+                .map(|uri| ContextTrack {
+                    uri: Some((*uri).into()),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn positions_are_known_only_up_to_the_first_missing_page() {
+        let at = |pages, index| {
+            ResolvedSequence::from_context_pages(pages)
+                .track_at(index)
+                .and_then(|track| track.uri.clone())
+        };
+        let joined = || vec![page("", &["a", "b"], "two"), page("two", &["c"], "")];
+        assert_eq!(at(joined(), 2).as_deref(), Some("c"));
+        assert_eq!(at(joined(), 3), None);
+
+        let skipped = || vec![page("", &["a", "b"], "two"), page("three", &["d"], "")];
+        assert_eq!(at(skipped(), 1).as_deref(), Some("b"));
+        assert_eq!(at(skipped(), 2), None);
+
+        let unloaded = vec![page("one", &[], "two"), page("two", &["c"], "")];
+        assert_eq!(at(unloaded, 0), None);
+    }
+}
