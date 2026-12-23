@@ -284,7 +284,7 @@ async fn open_session(addresses: &[String], token: &str, device: &str) -> Result
 async fn login(host: &str, port: u16, token: &str, device: &str) -> Result<(Socket, String)> {
     let tcp = TcpStream::connect((host, port)).await?;
     tcp.set_nodelay(true)?;
-    let mut socket = handshake(tcp).await?;
+    let mut socket = handshake(tcp, &SERVER_KEY).await?;
     let cpu = match std::env::consts::ARCH {
         "x86" => CpuFamily::X86,
         "x86_64" => CpuFamily::X86_64,
@@ -490,7 +490,8 @@ struct Codec {
 
 type Socket = Framed<TcpStream, Codec>;
 
-async fn handshake(mut tcp: TcpStream) -> Result<Socket> {
+/// Agrees on the session keys with an access point that proves it holds `server_key`.
+async fn handshake(mut tcp: TcpStream, server_key: &[u8]) -> Result<Socket> {
     let mut entropy = [0; 95 + 16];
     SystemRandom::new()
         .fill(&mut entropy)
@@ -536,7 +537,7 @@ async fn handshake(mut tcp: TcpStream) -> Result<Socket> {
         .and_then(|challenge| challenge.login_crypto_challenge.diffie_hellman)
         .context("Spotify omitted its handshake challenge")?;
     signature::RsaPublicKeyComponents {
-        n: SERVER_KEY.as_slice(),
+        n: server_key,
         e: &[1, 0, 1],
     }
     .verify(
@@ -669,9 +670,84 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::*;
+    use crate::proto::access_point::{
+        APChallenge, LoginCryptoChallengeUnion, LoginCryptoDiffieHellmanChallenge,
+    };
 
     const TRACK: [u8; 16] = [1; 16];
     const FILE: [u8; 20] = [2; 20];
+    /// The modulus of a key made for these tests, and its signature over the public value the
+    /// fake access point derives from [`FAKE_SECRET`].
+    const FAKE_KEY: &str = "cab79e699c20b318f52cb1a3c2845322d853a72360f0f517571f9b808adb5ce9d34a8470ddee0740e1f8c81ce3ad15c60f3cf6a78f267b950d4dcf6c933b39afdec889e044c3c8e519e0a28273f82b72a0a0ce859429466875894cb6cea2eae7b2523a104c5b59af7764ee5d0ebedf6899664e16c53a25f7d0a182cb277c70b8f203798574ebfcefc546b1ba51cf385d35361f06156e04fe168839ed987aed4eafb93f3b42c0a2af7e8696185b44f85ad0b9200a15c64c204c39322b2506c17d1e03cc38da924e58226d173a2cb654bec7118743d10901eb1f5cd12720aa273875af93445105210e7273aee5d45ff73bd744bb011f363bcc03830084f0b7e915";
+    const FAKE_SIGNATURE: &str = "a8b28a5c619cf8ae1e9df31af6d9c2ac24ba61a88f6cfe605eebd6044fd4a508ee941404bb09d05602cba9d7705352383abb056e80ca2be44d02f713f7b574695de621cdb1533514b6706d1b2d09289786314ec70f8cdee0b0240fa396b260a51aa71e90c84b247cb2a337559bbdcdfdfcf9100c69bfba07f77ca8d224209a56afe5c303618d825f094f90241891d1c33f4d55eedb13775a9673102edb7bc3875c9e59077080702a87066055ee39329eb91ce684ca7928096191e078840bdb744259007555cee85a0801ba824926c173613afac4d0c0ecf82388b6e9af89050c7caf21a3a93f50c52344ef9ef793863b7561f3c9f2fd821ffb536cec328f3c90";
+    const FAKE_SECRET: &[u8] = b"fake access point";
+
+    fn number(hex: &str) -> Vec<u8> {
+        BigUint::parse_bytes(hex.as_bytes(), 16)
+            .unwrap()
+            .to_bytes_be()
+    }
+
+    /// Plays Spotify's side of the handshake and returns the encrypted socket.
+    async fn welcome(mut tcp: TcpStream) -> Result<Socket> {
+        let mut transcript = vec![0; 6];
+        tcp.read_exact(&mut transcript).await?;
+        assert_eq!(transcript[..2], [0, 4]);
+        let length = u32::from_be_bytes(transcript[2..].try_into()?);
+        transcript.resize(length as usize, 0);
+        tcp.read_exact(&mut transcript[6..]).await?;
+        let hello = ClientHello::decode(&transcript[6..])?;
+        let client = hello.login_crypto_hello.diffie_hellman.unwrap().gc;
+
+        let modulus = BigUint::from_bytes_be(PRIME);
+        let secret = BigUint::from_bytes_be(FAKE_SECRET);
+        let answer = APResponseMessage {
+            challenge: Some(APChallenge {
+                login_crypto_challenge: LoginCryptoChallengeUnion {
+                    diffie_hellman: Some(LoginCryptoDiffieHellmanChallenge {
+                        gs: BigUint::from(2_u8).modpow(&secret, &modulus).to_bytes_be(),
+                        gs_signature: number(FAKE_SIGNATURE),
+                    }),
+                },
+            }),
+            login_failed: None,
+        };
+        let answer = framed(&[], &answer.encode_to_vec())?;
+        tcp.write_all(&answer).await?;
+        transcript.extend_from_slice(&answer);
+
+        let shared = BigUint::from_bytes_be(&client).modpow(&secret, &modulus);
+        let sign = |key: &[u8], data: &[u8]| {
+            hmac::sign(
+                &hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, key),
+                data,
+            )
+            .as_ref()
+            .to_vec()
+        };
+        let material: Vec<u8> = (1..=5)
+            .flat_map(|index| sign(&shared.to_bytes_be(), &[&transcript[..], &[index]].concat()))
+            .collect();
+        let length = tcp.read_u32().await.context("the client hung up")?;
+        let mut proof = vec![0; length as usize - 4];
+        tcp.read_exact(&mut proof).await?;
+        let proof = ClientProof::decode(&proof[..])?;
+        assert_eq!(
+            proof.login_crypto_response.diffie_hellman.unwrap().hmac,
+            sign(&material[..20], &transcript)
+        );
+        let mut keys = codec(0, 0);
+        keys.tx = Shannon::new(&material[52..84]);
+        keys.rx = Shannon::new(&material[20..52]);
+        Ok(Framed::new(tcp, keys))
+    }
+
+    /// Two ends of one connection over loopback.
+    async fn pair() -> Result<(TcpStream, TcpStream)> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let client = TcpStream::connect(listener.local_addr()?).await?;
+        Ok((client, listener.accept().await?.0))
+    }
 
     fn codec(tx: u8, rx: u8) -> Codec {
         Codec {
@@ -685,9 +761,7 @@ mod tests {
 
     /// Connects a served access point to the socket of a fake Spotify.
     async fn connected() -> Result<(AccessPoint, Socket)> {
-        let listener = TcpListener::bind("127.0.0.1:0").await?;
-        let client = TcpStream::connect(listener.local_addr()?).await?;
-        let (server, _) = listener.accept().await?;
+        let (client, server) = pair().await?;
         let (requests, read) = mpsc::channel(32);
         let (state, account) = watch::channel(None);
         let socket = Framed::new(client, codec(1, 2));
@@ -713,6 +787,33 @@ mod tests {
 
     fn problem(result: Result<[u8; 16]>) -> Option<AudioKeyError> {
         result.unwrap_err().downcast_ref().copied()
+    }
+
+    #[tokio::test]
+    async fn a_handshake_agrees_on_keys_for_both_directions() -> Result<()> {
+        let (client, server) = pair().await?;
+        let key = number(FAKE_KEY);
+        let (client, spotify) = tokio::join!(handshake(client, &key), welcome(server));
+        let (mut client, mut spotify) = (client?, spotify?);
+        // keys that differ garble the length of a packet, which then never ends
+        timeout(Duration::from_secs(5), async {
+            client.send((LOGIN, b"login".to_vec())).await?;
+            assert_eq!(spotify.next().await.unwrap()?, (LOGIN, "login".into()));
+            spotify.send((WELCOME, b"welcome".to_vec())).await?;
+            assert_eq!(client.next().await.unwrap()?, (WELCOME, "welcome".into()));
+            Ok(())
+        })
+        .await?
+    }
+
+    #[tokio::test]
+    async fn an_access_point_without_spotifys_key_gets_no_login() -> Result<()> {
+        let (client, server) = pair().await?;
+        let (client, impostor) = tokio::join!(handshake(client, &SERVER_KEY), welcome(server));
+        let error = client.err().unwrap();
+        assert!(error.to_string().contains("signature"), "{error}");
+        assert!(impostor.is_err());
+        Ok(())
     }
 
     #[test]

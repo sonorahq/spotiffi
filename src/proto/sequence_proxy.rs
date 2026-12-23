@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 
 use anyhow::{Context as _, Result};
 use bytes::Bytes;
@@ -235,7 +236,10 @@ impl Session {
             }
             (children, complete)
         } else if let Some(sequence) = context.chain_sequence {
-            read_chain(self, uri, device_id, sequence).await?
+            read_chain(sequence, |page_id| {
+                resolve_page(self, uri, device_id, page_id)
+            })
+            .await?
         } else {
             anyhow::bail!("Spotify context has no sequence");
         };
@@ -261,11 +265,9 @@ impl Session {
 }
 
 /// Follows the page IDs supplied by Spotify until the chain ends or the page limit is reached.
-async fn read_chain(
-    session: &Session,
-    uri: &str,
-    device_id: &str,
+async fn read_chain<F: Future<Output = Result<PageResult>>>(
     sequence: ChainSequence,
+    mut resolve: impl FnMut(Bytes) -> F,
 ) -> Result<(Vec<Child>, bool)> {
     let mut children = Vec::new();
     let mut next = sequence.next_page_id;
@@ -277,7 +279,7 @@ async fn read_chain(
         }
         children = page.children;
         if children.is_empty() && !page.page_id.is_empty() {
-            let page = resolve_page(session, uri, device_id, page.page_id).await?;
+            let page = resolve(page.page_id).await?;
             children = page.children;
             if !page.next_page_id.is_empty() {
                 next = page.next_page_id;
@@ -291,7 +293,7 @@ async fn read_chain(
             break;
         }
         anyhow::ensure!(seen.insert(next.clone()), "Spotify repeated a context page");
-        let page = resolve_page(session, uri, device_id, next).await?;
+        let page = resolve(next).await?;
         children.extend(page.children);
         next = page.next_page_id;
     }
@@ -377,6 +379,63 @@ mod tests {
                 .collect(),
             ..Default::default()
         }
+    }
+
+    fn chain(first: Option<Page>, next: &'static str) -> ChainSequence {
+        ChainSequence {
+            page: first,
+            next_page_id: next.into(),
+        }
+    }
+
+    /// Answers a page id with one song named after it and the page that follows.
+    fn answer(page_id: &Bytes, next: impl Into<Bytes>) -> PageResult {
+        PageResult {
+            children: vec![Child {
+                context_id: String::from_utf8_lossy(page_id).into_owned(),
+                ..Default::default()
+            }],
+            next_page_id: next.into(),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chain_is_followed_to_its_end() -> Result<()> {
+        let first = Page {
+            page_id: "one".into(),
+            children: Vec::new(),
+        };
+        let (children, complete) = read_chain(chain(Some(first), ""), |page_id| {
+            let next = match &page_id[..] {
+                b"one" => "two",
+                _ => "",
+            };
+            std::future::ready(Ok(answer(&page_id, next)))
+        })
+        .await?;
+        let ids: Vec<_> = children.iter().map(|child| &child.context_id).collect();
+        assert_eq!(ids, ["one", "two"]);
+        assert!(complete);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_chain_without_an_end_stops_at_the_limit_and_a_loop_is_an_error() -> Result<()> {
+        let mut asked = 0;
+        let (children, complete) = read_chain(chain(None, "0"), |page_id| {
+            asked += 1;
+            std::future::ready(Ok(answer(&page_id, asked.to_string())))
+        })
+        .await?;
+        assert_eq!(children.len(), MAX_PAGES);
+        assert!(!complete);
+
+        let looped = read_chain(chain(None, "one"), |page_id| {
+            std::future::ready(Ok(answer(&page_id, "one")))
+        });
+        assert!(looped.await.is_err());
+        Ok(())
     }
 
     #[test]

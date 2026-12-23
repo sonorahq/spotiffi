@@ -306,6 +306,41 @@ impl ListProjection<'_> {
     }
 }
 
+/// Asks for every distinct list once, since a duplicate can fail the entire request, and says
+/// which request answers each query.
+fn batch(
+    queries: &[ListQuery],
+    projection: ListProjection<'_>,
+) -> (Vec<GetListRequest>, Vec<usize>) {
+    let mut slots = HashMap::new();
+    let mut requests = Vec::new();
+    let order = queries
+        .iter()
+        .map(|query| {
+            *slots
+                .entry((&query.uri, query.page, query.offset))
+                .or_insert_with(|| {
+                    let index = requests.len();
+                    requests.push(GetListRequest {
+                        identifier: ListIdentifier {
+                            uri: query.uri.clone(),
+                            revision: Bytes::new(),
+                        },
+                        options: RequestOptions {
+                            requested_fields: projection.fields(),
+                            pagination: query.page.map(|length| Pagination {
+                                length,
+                                offset: query.offset,
+                            }),
+                        },
+                    });
+                    index
+                })
+        })
+        .collect();
+    (requests, order)
+}
+
 impl Session {
     pub async fn get_list(
         &self,
@@ -327,37 +362,12 @@ impl Session {
         if queries.is_empty() {
             return Ok(Vec::new());
         }
-        // Duplicate list projections can fail the entire request.
-        let mut slots = HashMap::new();
-        let mut requests = Vec::new();
-        let order: Vec<_> = queries
-            .iter()
-            .map(|query| {
-                *slots
-                    .entry((&query.uri, query.page, query.offset))
-                    .or_insert_with(|| {
-                        let index = requests.len();
-                        requests.push(GetListRequest {
-                            identifier: ListIdentifier {
-                                uri: query.uri.clone(),
-                                revision: Bytes::new(),
-                            },
-                            options: RequestOptions {
-                                requested_fields: projection.fields(),
-                                pagination: query.page.map(|length| Pagination {
-                                    length,
-                                    offset: query.offset,
-                                }),
-                            },
-                        });
-                        index
-                    })
-            })
-            .collect();
+        let (requests, order) = batch(queries, projection);
+        let count = requests.len();
         let response: GetListsResponse =
             http::read_rpc(self, GET_LISTS, &GetListsRequest { requests }).await?;
         anyhow::ensure!(
-            response.responses.len() == slots.len(),
+            response.responses.len() == count,
             "Spotify returned the wrong number of lists"
         );
         Ok(queries
@@ -377,6 +387,27 @@ mod tests {
     use prost::Message as _;
 
     use super::*;
+
+    #[test]
+    fn a_list_asked_for_twice_is_requested_once() {
+        let queries = [
+            ListQuery::playlist("a", None),
+            ListQuery::playlist("b", None),
+            ListQuery::playlist("a", None),
+            ListQuery::playlist("a", Some(50)),
+        ];
+        let (requests, order) = batch(&queries, ListProjection::default());
+        let uris: Vec<_> = requests.iter().map(|list| &list.identifier.uri).collect();
+        assert_eq!(
+            uris,
+            [
+                "spotify:playlist:a",
+                "spotify:playlist:b",
+                "spotify:playlist:a"
+            ]
+        );
+        assert_eq!(order, [0, 1, 0, 2]);
+    }
 
     #[test]
     fn a_broken_list_does_not_hide_the_others_in_its_batch() {

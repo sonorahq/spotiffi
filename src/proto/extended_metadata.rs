@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use bytes::Bytes;
@@ -707,56 +707,124 @@ pub struct SearchGenreMetadata {
 
 pub type MetadataKey = (ExtensionKind, String);
 
+/// Groups the queries by entity and asks for each pair once.
+fn batch<'a>(queries: impl IntoIterator<Item = (&'a str, ExtensionKind)>) -> BatchedEntityRequest {
+    let mut positions = HashMap::new();
+    let mut request = BatchedEntityRequest::default();
+    for (uri, kind) in queries {
+        let index = *positions.entry(uri).or_insert_with(|| {
+            request.entity_request.push(EntityRequest {
+                entity_uri: uri.to_owned(),
+                query: Vec::new(),
+            });
+            request.entity_request.len() - 1
+        });
+        let query = &mut request.entity_request[index].query;
+        if !query.iter().any(|item| item.extension_kind == kind as i32) {
+            query.push(ExtensionQuery {
+                extension_kind: kind as i32,
+            });
+        }
+    }
+    request
+}
+
+/// Indexes the payloads by the pair that asked for them, dropping anything `request` did not ask
+/// for. A pair Spotify has no payload for is missing.
+fn index(
+    request: &BatchedEntityRequest,
+    response: BatchedExtensionResponse,
+) -> HashMap<MetadataKey, MetadataPayload> {
+    let requested: HashSet<_> = request
+        .entity_request
+        .iter()
+        .flat_map(|entity| {
+            let uri = entity.entity_uri.as_str();
+            entity
+                .query
+                .iter()
+                .map(move |item| (item.extension_kind, uri))
+        })
+        .collect();
+    let mut indexed = HashMap::new();
+    for group in response.extended_metadata {
+        let Ok(kind) = ExtensionKind::try_from(group.extension_kind) else {
+            continue;
+        };
+        for entry in group.extension_data {
+            let Some(payload) = entry.extension_data else {
+                continue;
+            };
+            if requested.contains(&(group.extension_kind, entry.entity_uri.as_str())) {
+                indexed
+                    .entry((kind, entry.entity_uri))
+                    .or_insert(MetadataPayload(payload.value));
+            }
+        }
+    }
+    indexed
+}
+
 impl Session {
     /// Loads each requested URI and extension pair once and indexes its payload.
     pub async fn extended_metadata<'a>(
         &self,
         queries: impl IntoIterator<Item = (&'a str, ExtensionKind)>,
     ) -> Result<HashMap<MetadataKey, MetadataPayload>> {
-        let mut positions = HashMap::new();
-        let mut request = BatchedEntityRequest::default();
-        for (uri, kind) in queries {
-            let index = *positions.entry(uri).or_insert_with(|| {
-                request.entity_request.push(EntityRequest {
-                    entity_uri: uri.to_owned(),
-                    query: Vec::new(),
-                });
-                request.entity_request.len() - 1
-            });
-            let query = &mut request.entity_request[index].query;
-            if !query.iter().any(|item| item.extension_kind == kind as i32) {
-                query.push(ExtensionQuery {
-                    extension_kind: kind as i32,
-                });
-            }
-        }
-        if positions.is_empty() {
+        let request = batch(queries);
+        if request.entity_request.is_empty() {
             return Ok(HashMap::new());
         }
+        let response = http::read_rpc(self, ENDPOINT, &request).await?;
+        Ok(index(&request, response))
+    }
+}
 
-        let response: BatchedExtensionResponse = http::read_rpc(self, ENDPOINT, &request).await?;
-        let mut indexed = HashMap::new();
-        for group in response.extended_metadata {
-            let Ok(kind) = ExtensionKind::try_from(group.extension_kind) else {
-                continue;
-            };
-            for entry in group.extension_data {
-                let Some(payload) = entry.extension_data else {
-                    continue;
-                };
-                let Some(&index) = positions.get(entry.entity_uri.as_str()) else {
-                    continue;
-                };
-                let query = &mut request.entity_request[index].query;
-                if let Some(slot) = query
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_pair_is_asked_for_once_and_only_those_are_kept() {
+        use ExtensionKind::{AlbumV4, TrackV4, UserProfile};
+        let request = batch([
+            ("a", TrackV4),
+            ("b", TrackV4),
+            ("a", AlbumV4),
+            ("a", TrackV4),
+        ]);
+        let asked: Vec<_> = request
+            .entity_request
+            .iter()
+            .map(|entity| (entity.entity_uri.as_str(), entity.query.len()))
+            .collect();
+        assert_eq!(asked, [("a", 2), ("b", 1)]);
+
+        let group = |kind: ExtensionKind, entries: &[(&str, Option<&'static str>)]| {
+            EntityExtensionDataArray {
+                extension_kind: kind as i32,
+                extension_data: entries
                     .iter()
-                    .position(|item| item.extension_kind == group.extension_kind)
-                {
-                    query.swap_remove(slot);
-                    indexed.insert((kind, entry.entity_uri), MetadataPayload(payload.value));
-                }
+                    .map(|(uri, value)| EntityExtensionData {
+                        entity_uri: (*uri).to_owned(),
+                        extension_data: value.map(|value| Payload {
+                            value: value.into(),
+                        }),
+                    })
+                    .collect(),
             }
-        }
-        Ok(indexed)
+        };
+        let response = BatchedExtensionResponse {
+            extended_metadata: vec![
+                group(
+                    TrackV4,
+                    &[("a", Some("song")), ("b", None), ("c", Some("x"))],
+                ),
+                group(UserProfile, &[("a", Some("x"))]),
+            ],
+        };
+        let indexed = index(&request, response);
+        assert_eq!(indexed.len(), 1);
+        assert_eq!(indexed[&(TrackV4, "a".to_owned())].as_bytes(), b"song");
     }
 }
