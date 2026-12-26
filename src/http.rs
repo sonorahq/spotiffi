@@ -15,6 +15,11 @@ const DISCOVERY: &str =
     "https://apresolve.spotify.com/v2?type=accesspoint&type=dealer&type=spclient";
 pub(crate) const PROTOBUF: &str = "application/x-protobuf";
 const API_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a waiting request hears nothing before its HTTP/2 connection is pinged. A network that
+/// went away leaves the connection in the pool, where it would time out every request after it.
+const PING_AFTER: Duration = Duration::from_secs(5);
+/// How long the answer to that ping may take before the connection is given up.
+const PING_TIMEOUT: Duration = Duration::from_secs(5);
 // Catalogue reads can batch hundreds of entities and several extensions per entity.
 const MAX_API_BODY: usize = 32 * 1024 * 1024;
 const MAX_DECODED_BODY: usize = 128 * 1024 * 1024;
@@ -190,7 +195,8 @@ pub(crate) async fn send(
         .await
 }
 
-async fn read(
+/// Sends a request that changes nothing, which is asked again on a transient failure.
+pub(crate) async fn read(
     session: &Session,
     method: Method,
     path: &str,
@@ -376,6 +382,8 @@ fn api_client() -> reqwest::ClientBuilder {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(API_TIMEOUT)
         .timeout(API_TIMEOUT)
+        .http2_keep_alive_interval(PING_AFTER)
+        .http2_keep_alive_timeout(PING_TIMEOUT)
 }
 
 pub(crate) async fn request(
