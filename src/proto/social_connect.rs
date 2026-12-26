@@ -238,14 +238,11 @@ impl Session {
         if let Some(id) = headers.get("x-spotify-connection-id").cloned() {
             headers.insert("spotify-connection-id", id);
         }
-        http::send(
-            self,
-            method,
-            &format!("{path}{separator}alt=protobuf"),
-            headers,
-            Bytes::new(),
-        )
-        .await
+        let path = format!("{path}{separator}alt=protobuf");
+        match method {
+            Method::GET => http::read(self, method, &path, headers, Bytes::new()).await,
+            _ => http::send(self, method, &path, headers, Bytes::new()).await,
+        }
     }
 }
 

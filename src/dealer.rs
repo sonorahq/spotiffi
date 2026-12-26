@@ -339,6 +339,10 @@ fn event(envelope: Envelope, frames: &UnboundedSender<Frame>) -> Result<Option<E
             let payload = match payloads.into_iter().next() {
                 None => PayloadValue::Empty,
                 Some(Payload::Json(json)) => PayloadValue::Json(json),
+                // some topics carry their JSON as text, which base64 can never look like
+                Some(Payload::String(value)) if value.starts_with(['{', '[']) => {
+                    PayloadValue::Json(serde_json::from_str(&value)?)
+                }
                 Some(Payload::String(value)) => {
                     PayloadValue::Raw(decode(STANDARD.decode(value)?, &headers)?.into())
                 }
@@ -566,6 +570,23 @@ mod tests {
             panic!("expected a command");
         };
         assert!(matches!(request.command, Command::Unknown));
+    }
+
+    #[test]
+    fn json_arrives_as_an_object_or_as_text() {
+        let body = json!({ "reason": "USER_JOINED" });
+        for payload in [body.clone(), body.to_string().into()] {
+            let (event, _) = read(json!({
+                "type": "message",
+                "uri": "social-connect/v2/session_update",
+                "payloads": [payload],
+            }));
+            let Ok(Some(Event::Message(message))) = event else {
+                panic!("expected a message");
+            };
+            assert!(!message.has_protobuf());
+            assert_eq!(message.decode_json::<Value>().unwrap(), body);
+        }
     }
 
     #[test]
