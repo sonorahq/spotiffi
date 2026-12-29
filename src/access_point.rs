@@ -529,8 +529,12 @@ async fn handshake(mut tcp: TcpStream, server_key: &[u8]) -> Result<Socket> {
     transcript.resize(start + size, 0);
     tcp.read_exact(&mut transcript[start..]).await?;
     let response = APResponseMessage::decode(&transcript[start..])?;
-    if let Some(rejection) = response.login_failed.as_ref() {
-        return Err(failure(rejection.error_code()));
+    // nothing is signed yet, so a refusal here can come from anyone on the network path
+    if let Some(refusal) = response.login_failed {
+        anyhow::bail!(
+            "the access point ended the handshake with code {}",
+            refusal.error_code
+        );
     }
     let remote = response
         .challenge
@@ -804,6 +808,29 @@ mod tests {
             Ok(())
         })
         .await?
+    }
+
+    #[tokio::test]
+    async fn a_refusal_before_the_signature_says_nothing_about_the_account() -> Result<()> {
+        for code in [
+            ErrorCode::BadCredentials,
+            ErrorCode::PremiumAccountRequired,
+            ErrorCode::TravelRestriction,
+        ] {
+            let (client, mut impostor) = pair().await?;
+            let refusal = APResponseMessage {
+                challenge: None,
+                login_failed: Some(APLoginFailed {
+                    error_code: code as i32,
+                }),
+            };
+            impostor
+                .write_all(&framed(&[], &refusal.encode_to_vec())?)
+                .await?;
+            let error = handshake(client, &SERVER_KEY).await.err().unwrap();
+            assert!(!error.is::<AudioKeyError>(), "{error}");
+        }
+        Ok(())
     }
 
     #[tokio::test]

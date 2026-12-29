@@ -167,8 +167,11 @@ pub(crate) async fn login(
                 anyhow::anyhow!("Spotify's login answered {status}").context(rejected(status))
             );
         }
-        let bytes = response.bytes().await.context(AuthError::Network)?;
-        let reply = LoginResponse::decode(bytes).context("cannot read Spotify's login answer")?;
+        let bytes = http::whole_body(response)
+            .await
+            .context(AuthError::Network)?;
+        let reply =
+            LoginResponse::decode(&bytes[..]).context("cannot read Spotify's login answer")?;
         if let Some(ok) = reply.ok {
             anyhow::ensure!(
                 !ok.access_token.is_empty() && (ok.username.is_empty() || ok.username == username),

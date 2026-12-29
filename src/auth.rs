@@ -726,9 +726,9 @@ async fn granted(response: Response) -> Result<TokenResponse> {
             error: String,
         }
 
-        if response
-            .json::<Rejection>()
+        if http::whole_body(response)
             .await
+            .and_then(|body| Ok(serde_json::from_slice::<Rejection>(&body)?))
             .is_ok_and(|body| body.error == "invalid_grant")
         {
             return Err(AuthError::Credentials.into());
@@ -743,7 +743,8 @@ async fn granted(response: Response) -> Result<TokenResponse> {
             false => error,
         });
     }
-    let token = response.json::<TokenResponse>().await?;
+    let token: TokenResponse = serde_json::from_slice(&http::whole_body(response).await?)
+        .context("cannot read Spotify's token answer")?;
     anyhow::ensure!(
         !token.access_token.is_empty(),
         "Spotify omitted the access token"
@@ -894,6 +895,15 @@ mod tests {
             let problem = format!("{:?}", error.downcast_ref::<AuthError>());
             assert_eq!(problem, expected, "{status} {body}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_token_answer_past_the_size_limit_is_refused() {
+        let mut body = br#"{"access_token":"bearer","expires_in":3600}"#.to_vec();
+        body.resize(33 * 1024 * 1024, b' ');
+        let answer = tokio_tungstenite::tungstenite::http::Response::new(body);
+        let error = granted(answer.into()).await.err().unwrap();
+        assert!(error.to_string().contains("exceeds"), "{error}");
     }
 
     #[test]

@@ -45,11 +45,10 @@ pub(crate) struct ApiHosts {
 }
 
 pub(crate) async fn discover() -> Result<Endpoints> {
-    Ok(request(|client| client.get(DISCOVERY))
+    let response = request(|client| client.get(DISCOVERY))
         .await?
-        .error_for_status()?
-        .json()
-        .await?)
+        .error_for_status()?;
+    Ok(serde_json::from_slice(&whole_body(response).await?)?)
 }
 
 /// Accepts Spotify hosts from discovery before sending any account bearer to them.
@@ -338,7 +337,7 @@ async fn request_at(
 }
 
 async fn response_bytes(response: Response) -> Result<Bytes> {
-    let mut response = response.error_for_status()?;
+    let response = response.error_for_status()?;
     anyhow::ensure!(
         response.status().is_success(),
         "Spotify returned {}",
@@ -348,6 +347,23 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
         .headers()
         .get(header::CONTENT_ENCODING)
         .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"gzip"));
+    let body = whole_body(response).await?;
+    if gzip {
+        let mut decoded = Vec::new();
+        MultiGzDecoder::new(body.as_slice())
+            .take(MAX_DECODED_BODY as u64 + 1)
+            .read_to_end(&mut decoded)?;
+        anyhow::ensure!(
+            decoded.len() <= MAX_DECODED_BODY,
+            "Decoded Spotify API response exceeds {MAX_DECODED_BODY} bytes"
+        );
+        return Ok(decoded.into());
+    }
+    Ok(body.into())
+}
+
+/// Reads an answer as it was sent, and fails once it passes [`MAX_API_BODY`].
+pub(crate) async fn whole_body(mut response: Response) -> Result<Vec<u8>> {
     anyhow::ensure!(
         response
             .content_length()
@@ -362,18 +378,7 @@ async fn response_bytes(response: Response) -> Result<Bytes> {
         );
         body.extend_from_slice(&chunk);
     }
-    if gzip {
-        let mut decoded = Vec::new();
-        MultiGzDecoder::new(body.as_slice())
-            .take(MAX_DECODED_BODY as u64 + 1)
-            .read_to_end(&mut decoded)?;
-        anyhow::ensure!(
-            decoded.len() <= MAX_DECODED_BODY,
-            "Decoded Spotify API response exceeds {MAX_DECODED_BODY} bytes"
-        );
-        return Ok(decoded.into());
-    }
-    Ok(body.into())
+    Ok(body)
 }
 
 fn api_client() -> reqwest::ClientBuilder {
@@ -401,7 +406,8 @@ pub async fn reachable() -> bool {
     discover().await.is_ok()
 }
 
-/// Shared client for signed CDN requests, with shorter stall timeouts than the API.
+/// Shared client for signed CDN requests, with shorter stall timeouts than the API. It names no
+/// referrer, since the signed address would reach the host a redirect leads to.
 pub fn media_client() -> Result<&'static Client> {
     static MEDIA: std::sync::OnceLock<std::result::Result<Client, reqwest::Error>> =
         std::sync::OnceLock::new();
@@ -410,6 +416,7 @@ pub fn media_client() -> Result<&'static Client> {
         .get_or_init(|| {
             Client::builder()
                 .https_only(true)
+                .referer(false)
                 .connect_timeout(Duration::from_secs(5))
                 .read_timeout(Duration::from_secs(8))
                 .build()
