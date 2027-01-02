@@ -1237,6 +1237,7 @@ dependencies = [
  "ring",
  "roxmltree",
  "rustls",
+ "rustls-platform-verifier",
  "serde",
  "serde_json",
  "shannon",
