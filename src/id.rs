@@ -1,12 +1,33 @@
 pub const TRACK_PREFIX: &str = "spotify:track:";
 
-/// Returns the ID from a nonempty Spotify track URI.
+pub const EPISODE_PREFIX: &str = "spotify:episode:";
+
+/// Returns the ID from a nonempty Spotify track or episode URI. An episode keeps its whole URI as
+/// its ID, so it never reads as the song with the same base-62 ID.
 pub fn track_id(uri: &str) -> Option<&str> {
+    if is_episode(uri) {
+        return Some(uri);
+    }
     uri.strip_prefix(TRACK_PREFIX).filter(|id| !id.is_empty())
 }
 
+/// The URI of an ID as [`track_id`] returns it.
 pub fn track_uri(id: &str) -> String {
-    format!("{TRACK_PREFIX}{id}")
+    match is_episode(id) {
+        true => id.to_owned(),
+        false => format!("{TRACK_PREFIX}{id}"),
+    }
+}
+
+/// Whether an ID from [`track_id`] names an episode, which an uploaded file is too.
+pub fn is_episode(id: &str) -> bool {
+    id.strip_prefix(EPISODE_PREFIX)
+        .is_some_and(|id| !id.is_empty())
+}
+
+/// Whether an ID from [`track_id`] holds a well-formed catalogue ID.
+pub(crate) fn is_catalogue(id: &str) -> bool {
+    raw_id(id.strip_prefix(EPISODE_PREFIX).unwrap_or(id)).is_some()
 }
 
 /// A borrowed catalogue ID or the inline base-62 form of a binary GID.
@@ -74,5 +95,16 @@ mod tests {
         assert_eq!(base62(&[0; 16]).as_deref(), Some("0000000000000000000000"));
         assert_eq!(raw_id("ZZZZZZZZZZZZZZZZZZZZZZ"), None);
         assert_eq!(raw_id("100000000000000000000!"), None);
+    }
+
+    #[test]
+    fn an_episode_never_reads_as_a_song() {
+        let episode = "spotify:episode:000000000000000000000a";
+        assert_eq!(track_id(episode), Some(episode));
+        assert_eq!(track_uri(episode), episode);
+        assert_eq!(track_id("spotify:track:a"), Some("a"));
+        assert_eq!(track_uri("a"), "spotify:track:a");
+        assert_eq!(track_id("spotify:episode:"), None);
+        assert_eq!(track_id("spotify:local:a"), None);
     }
 }

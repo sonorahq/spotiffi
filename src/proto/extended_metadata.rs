@@ -339,6 +339,46 @@ pub struct AudioFile {
     pub format: Option<i32>,
 }
 
+/// A podcast episode or a file the listener uploaded, which Spotify keeps as an episode of a show
+/// named "Local Files".
+#[derive(prost::Message)]
+pub struct Episode {
+    #[prost(bytes = "bytes", optional, tag = "1")]
+    pub gid: Option<Bytes>,
+    #[prost(string, optional, tag = "2")]
+    pub name: Option<String>,
+    #[prost(sint32, optional, tag = "7")]
+    pub duration_ms: Option<i32>,
+    #[prost(message, repeated, tag = "12")]
+    pub audio: Vec<AudioFile>,
+    #[prost(message, optional, tag = "68")]
+    pub cover_image: Option<ImageGroup>,
+    #[prost(bool, optional, tag = "70")]
+    pub explicit: Option<bool>,
+    #[prost(message, optional, tag = "71")]
+    pub show: Option<EpisodeShow>,
+}
+
+/// What an entity belongs to: an episode to its show, and an uploaded file to the playlist of
+/// uploads.
+#[derive(prost::Message)]
+pub struct Identity {
+    #[prost(message, optional, tag = "4")]
+    pub parent: Option<IdentityParent>,
+}
+
+#[derive(prost::Message)]
+pub struct IdentityParent {
+    #[prost(string, tag = "2")]
+    pub uri: String,
+}
+
+#[derive(prost::Message)]
+pub struct EpisodeShow {
+    #[prost(string, optional, tag = "2")]
+    pub name: Option<String>,
+}
+
 #[derive(prost::Message)]
 pub struct IdentityProfile {
     #[prost(message, optional, tag = "2")]
@@ -584,9 +624,11 @@ pub enum ExtensionKind {
     ArtistV4 = 8,
     AlbumV4 = 9,
     TrackV4 = 10,
+    EpisodeV4 = 12,
     UserProfile = 15,
     RelatedReleases = 153,
     RelatedCreatorsSection = 165,
+    IdentityTrait = 178,
     VisualIdentity = 179,
     OnPlatformReputation = 185,
     ListMetadataV2 = 205,

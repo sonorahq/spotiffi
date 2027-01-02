@@ -836,7 +836,7 @@ impl ProvidedTrack {
         self.metadata
             .get("requested_uri")
             .and_then(|uri| crate::id::track_id(uri))
-            .filter(|id| crate::id::raw_id(id).is_some())
+            .filter(|id| crate::id::is_catalogue(id))
             .or(Some(reported))
     }
 
@@ -867,12 +867,12 @@ impl ProvidedTrack {
 impl ContextTrack {
     /// Reads the catalogue ID from a context row, including rows that only carry the binary GID.
     pub fn track_id(&self) -> Option<crate::id::CatalogueId<'_>> {
-        use crate::id::{CatalogueId, base62_bytes, raw_id, track_id};
+        use crate::id::{CatalogueId, base62_bytes, is_catalogue, track_id};
         if let Some(id) = self
             .uri
             .as_deref()
             .and_then(track_id)
-            .filter(|id| raw_id(id).is_some())
+            .filter(|id| is_catalogue(id))
         {
             return Some(CatalogueId::Borrowed(id));
         }
@@ -904,7 +904,12 @@ mod tests {
                 Some("000000000000000000000a"),
             ),
             (PLAYED, "", Some("000000000000000000000a")),
-            ("spotify:episode:000000000000000000000a", REQUESTED, None),
+            (
+                "spotify:episode:000000000000000000000a",
+                "",
+                Some("spotify:episode:000000000000000000000a"),
+            ),
+            ("spotify:local:a", REQUESTED, None),
         ] {
             let track = ProvidedTrack {
                 uri: uri.into(),
