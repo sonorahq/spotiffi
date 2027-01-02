@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
+    Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
     tungstenite::{Error as SocketError, Message as Frame, http::StatusCode},
 };
 
@@ -207,12 +207,16 @@ async fn run(session: Arc<Session>, events: Sender<Event>) {
 
 async fn connect(session: &Session) -> Result<Socket> {
     let urls = &session.dealer_urls().await?;
+    let tls = &crate::http::websocket_tls()?;
     session
         .authorized(refused, |token| async move {
             let mut last = None;
             for mut url in urls.iter().cloned() {
                 url.query_pairs_mut().append_pair("access_token", &token);
-                match timeout(CONNECT_TIMEOUT, connect_async(url.as_str())).await {
+                let connector = Some(Connector::Rustls(tls.clone()));
+                let connecting =
+                    connect_async_tls_with_config(url.as_str(), None, false, connector);
+                match timeout(CONNECT_TIMEOUT, connecting).await {
                     Ok(Ok((socket, _))) => return Ok(socket),
                     Ok(Err(error)) => {
                         let error = error.into();
@@ -490,7 +494,7 @@ mod tests {
 
     use flate2::{Compression, write::GzEncoder};
     use tokio::net::TcpListener;
-    use tokio_tungstenite::accept_async;
+    use tokio_tungstenite::{accept_async, connect_async};
 
     use super::*;
 

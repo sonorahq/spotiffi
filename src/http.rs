@@ -1,11 +1,13 @@
 use std::future::Future;
 use std::io::Read as _;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result};
 use bytes::Bytes;
 use flate2::read::MultiGzDecoder;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, Url, header};
+use rustls_platform_verifier::BuilderVerifierExt as _;
 use serde::Deserialize;
 use tokio::sync::OnceCell;
 
@@ -409,8 +411,7 @@ pub async fn reachable() -> bool {
 /// Shared client for signed CDN requests, with shorter stall timeouts than the API. It names no
 /// referrer, since the signed address would reach the host a redirect leads to.
 pub fn media_client() -> Result<&'static Client> {
-    static MEDIA: std::sync::OnceLock<std::result::Result<Client, reqwest::Error>> =
-        std::sync::OnceLock::new();
+    static MEDIA: OnceLock<std::result::Result<Client, reqwest::Error>> = OnceLock::new();
     initialize_tls();
     MEDIA
         .get_or_init(|| {
@@ -423,6 +424,21 @@ pub fn media_client() -> Result<&'static Client> {
         })
         .as_ref()
         .map_err(|error| anyhow::anyhow!("cannot build the Spotify media client: {error}"))
+}
+
+/// The TLS setup for a WebSocket. The system checks the certificates, as it does for the HTTP clients, since a
+/// phone keeps no root certificates in files. It is made once because that can read the whole root store.
+pub(crate) fn websocket_tls() -> Result<Arc<rustls::ClientConfig>> {
+    static CONFIG: OnceLock<std::result::Result<Arc<rustls::ClientConfig>, rustls::Error>> =
+        OnceLock::new();
+    initialize_tls();
+    CONFIG
+        .get_or_init(|| {
+            let config = rustls::ClientConfig::builder().with_platform_verifier()?;
+            Ok(Arc::new(config.with_no_client_auth()))
+        })
+        .clone()
+        .context("cannot set up TLS for a Spotify WebSocket")
 }
 
 fn initialize_tls() {
